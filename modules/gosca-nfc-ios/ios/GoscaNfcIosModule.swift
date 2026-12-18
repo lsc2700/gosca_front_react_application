@@ -88,18 +88,25 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
     "urn:nfc:",
   ]
 
+  // 상태(session·stopped·readOk·onEvent)는 모두 메인 스레드에서만 읽고 바꾼다.
+  // Expo AsyncFunction 은 모듈 큐에서 부르므로 start·stop 도 메인으로 넘기고, 세션 델리게이트도 메인 큐로 받는다.
   func start(_ onEvent: @escaping (String, String?) -> Void) {
-    stopped = false
-    // 앞 세션의 닫힘 콜백이 건너뛰어졌어도(release 뒤) 새 읽기는 처음 상태에서 시작한다.
-    readOk = false
-    keepReading = false
-    self.onEvent = onEvent
-    beginSession()
+    DispatchQueue.main.async {
+      self.stopped = false
+      // 앞 세션의 닫힘 콜백이 건너뛰어졌어도(release 뒤) 새 읽기는 처음 상태에서 시작한다.
+      self.readOk = false
+      self.keepReading = false
+      self.onEvent = onEvent
+      self.beginSession()
+    }
   }
 
   func stop() {
-    stopped = true
     DispatchQueue.main.async {
+      // 버튼으로 연 읽기 창이 아직 읽는 중이면 release 로 닫지 않는다(웹이 20초 기다리다 오류를 띄우지 않게).
+      // 그 창은 읽거나 19초가 지나거나 사용자가 닫으면 scan-dismissed 와 함께 끝난다.
+      if self.session != nil && !self.readOk { return }
+      self.stopped = true
       self.session?.invalidate()
       self.session = nil
     }
@@ -117,7 +124,7 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
       let previous = self.session
       self.session = nil
       previous?.invalidate()
-      let next = NFCNDEFReaderSession(delegate: self, queue: nil, invalidateAfterFirstRead: false)
+      let next = NFCNDEFReaderSession(delegate: self, queue: .main, invalidateAfterFirstRead: false)
       next.alertMessage = "아이폰 위쪽을 스티커에 대 주세요"
       self.session = next
       next.begin()

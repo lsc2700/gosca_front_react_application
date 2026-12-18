@@ -23,6 +23,7 @@ import { ConvertUrl } from "@tosspayments/widget-sdk-react-native/src/utils/conv
 import { SafeAreaView } from "react-native-safe-area-context";
 import { keyboardBottomPadding } from "./utils/keyboardInset";
 import { subscribeKeyboardInset } from "./modules/gosca-keyboard-inset";
+import { launchedFromHistory } from "./modules/gosca-launch-intent";
 import { iosSchemes } from "./constants/iosSchemes";
 import { displayGroupedAndroidNotification } from "./utils/groupedNotifications";
 import {
@@ -296,7 +297,11 @@ export default function App() {
       if (openLiveLink(incoming)) return;
       openNfcLink(incoming);
     };
-    void Linking.getInitialURL().then(openLink);
+    void Linking.getInitialURL().then((incoming) => {
+      // 최근 앱 목록에서 다시 열면 예전 스티커·링크 주소가 다시 오므로(같은 입실·문 열림 반복) 처리하지 않는다.
+      if (launchedFromHistory()) return;
+      openLink(incoming);
+    });
     const sub = Linking.addEventListener("url", ({ url: incoming }) =>
       openLink(incoming),
     );

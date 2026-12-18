@@ -1,0 +1,10 @@
+{
+  "name": "gosca-launch-intent",
+  "version": "1.0.0",
+  "description": "Tell whether the Android app was relaunched from the recents list (so the old launch link is not handled again).",
+  "main": "index.ts",
+  "license": "UNLICENSED",
+  "peerDependencies": {
+    "expo": "*"
+  }
+}
