@@ -284,10 +284,10 @@ test("위젯 화면·모듈·설정이 약속대로 묶여 있다", () => {
   assert.ok(target.includes('deploymentTarget: "16.2"'));
   assert.ok(target.includes('bundleIdentifier: ".LiveActivity"'));
 
-  const moduleSwift = fs.readFileSync(
-    "modules/gosca-live-activity/ios/GoscaLiveActivityModule.swift",
-    "utf8",
-  );
+  // 윈도우 작업 사본은 CRLF 로 풀릴 수 있어 줄 넘김 비교 전에 맞춘다.
+  const moduleSwift = fs
+    .readFileSync("modules/gosca-live-activity/ios/GoscaLiveActivityModule.swift", "utf8")
+    .replace(/\r\n/g, "\n");
   assert.ok(moduleSwift.includes('Name("GoscaLiveActivity")'));
   assert.ok(moduleSwift.includes('Events("onPushToStartToken", "onActivityToken")'));
   assert.ok(moduleSwift.includes("pushToStartTokenUpdates"));
