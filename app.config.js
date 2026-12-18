@@ -44,5 +44,12 @@ if (webUrl && config.expo && config.expo.extra) {
 /** NFC 입실 권한은 NFC 를 쓰는 고스카 앱만(다른 두 앱 프로필에는 NFC 기능이 없다). */
 // 플러그인은 expo 객체에 적용해야 mods 가 읽힌다(바깥 객체 맨 위 키는 버려진다).
 if (config.expo && variant === "gosca") config.expo = withIosNfc(config.expo);
+// NFC 모듈(CoreNFC)은 세 앱 모두에 연결되므로 사용 문구는 모두 넣는다(없으면 심사 ITMS-90683). 읽기는 고스카만.
+if (config.expo && config.expo.ios) {
+  config.expo.ios.infoPlist = {
+    NFCReaderUsageDescription: "입실·퇴실 스티커를 읽기 위해 NFC를 사용합니다.",
+    ...(config.expo.ios.infoPlist || {}),
+  };
+}
 if (config.expo && liveActivityOn) config.expo = withLiveActivity(config.expo);
 module.exports = config;

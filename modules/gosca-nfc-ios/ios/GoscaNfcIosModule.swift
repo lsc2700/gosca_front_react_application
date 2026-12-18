@@ -90,6 +90,9 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
 
   func start(_ onEvent: @escaping (String, String?) -> Void) {
     stopped = false
+    // 앞 세션의 닫힘 콜백이 건너뛰어졌어도(release 뒤) 새 읽기는 처음 상태에서 시작한다.
+    readOk = false
+    keepReading = false
     self.onEvent = onEvent
     beginSession()
   }
@@ -104,9 +107,9 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
 
   private func beginSession() {
     let open = {
-      // NFC 사용 문구가 없는 앱(르하임·앤딩)은 세션을 열면 강제 종료된다 → 지원 안 함으로 알린다.
-      let usage = Bundle.main.object(forInfoDictionaryKey: "NFCReaderUsageDescription") as? String
-      guard usage?.isEmpty == false, NFCNDEFReaderSession.readingAvailable else {
+      // NFC 입실을 쓰는 앱(고스카)만 GoscaNfcEnabled 를 켠다. 르하임·앤딩은 읽기 권한(entitlement)이 없어 열지 않는다.
+      let enabled = Bundle.main.object(forInfoDictionaryKey: "GoscaNfcEnabled") as? Bool ?? false
+      guard enabled, NFCNDEFReaderSession.readingAvailable else {
         self.onEvent?("scan-unsupported", nil)
         self.presentUnavailable()
         return

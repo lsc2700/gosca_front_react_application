@@ -420,9 +420,21 @@ test("웹 값은 서버 푸시 직후 30초 동안 상태를 바꾸지 못한다
   const inUse = decideLive(null, parseLive({ state: "IN_USE", pstore: "A", endAt: T0 + 3600, updatedAt: T0 })!, "push", T0)!;
   const extended = parseLive({ state: "IN_USE", pstore: "A", endAt: T0 + 7200, updatedAt: T0 - 500 })!;
   assert.equal(decideLive(inUse, extended, "web", T0 + 5)?.endAt, T0 + 7200);
-  // 웹에서 온 저장값 뒤의 푸시는 updatedAt 비교 없이 따른다.
-  const fromWeb = decideLive(null, parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 + 9999 })!, "web", T0)!;
+  // 웹 값도 서버 live_card 의 updatedAt(서버 시각)이라 푸시와 순서를 가린다.
+  const fromWeb = decideLive(null, parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 })!, "web", T0)!;
   assert.equal(decideLive(fromWeb, parseLive({ state: "END", pstore: "A", updatedAt: T0 + 1 })!, "push", T0 + 1)?.state, "END");
+  assert.equal(decideLive(fromWeb, parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 - 60 })!, "push", T0 + 1), null);
+});
+
+test("웹 END 뒤 늦게 온 옛 푸시는 카드를 되살리지 못한다", () => {
+  const inUse = decideLive(null, parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 })!, "push", T0)!;
+  // 웹 END 는 서버 시각을 몰라 직전 값(T0)을 잇는다
+  const webEnd = decideLive(inUse, parseLive({ state: "END", pstore: "A" })!, "web", T0 + 100)!;
+  assert.equal(webEnd.updatedAt, T0);
+  assert.equal(decideLive(webEnd, parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 })!, "push", T0 + 200), null);
+  assert.equal(decideLive(webEnd, parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 - 5 })!, "push", T0 + 200), null);
+  // 새 입실(더 늦은 서버 시각)은 받는다
+  assert.equal(decideLive(webEnd, parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 + 300 })!, "push", T0 + 300)?.state, "IN_USE");
 });
 
 test("종료 시각 없는 카드는 받은 지 12시간 뒤 낡고, 안드로이드 카드도 그때 스스로 사라진다", () => {

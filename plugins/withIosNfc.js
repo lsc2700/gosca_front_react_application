@@ -6,6 +6,8 @@ function withIosNfc(config) {
     next.modResults.NFCReaderUsageDescription =
       next.modResults.NFCReaderUsageDescription ||
       "입실·퇴실 스티커를 읽기 위해 NFC를 사용합니다.";
+    // 네이티브 모듈이 이 값으로 읽기 세션을 열지 정한다(권한이 있는 앱만).
+    next.modResults.GoscaNfcEnabled = true;
     return next;
   });
   config = withEntitlementsPlist(config, (next) => {

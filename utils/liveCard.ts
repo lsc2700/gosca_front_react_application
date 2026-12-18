@@ -153,8 +153,8 @@ export const WEB_AFTER_PUSH_GRACE_SEC = 30;
 /**
  * 들어온 live 를 반영할지 정하고, 저장할 값을 돌려준다(null = 무시).
  *
- * - 서버 푸시(source "push"): updatedAt 은 서버 시각. 저장값도 푸시면 updatedAt 으로 순서를 가린다.
- *   저장값이 웹에서 왔으면 updatedAt(기기 시각)과 비교할 수 없으므로 서버 사건인 푸시를 따른다.
+ * - 서버 푸시(source "push"): updatedAt 은 서버 시각. 저장값(푸시·웹 모두)과 updatedAt 으로 순서를 가린다.
+ *   웹 값도 서버 live_card 를 그대로 넘기므로 서버 시각이다. 둘 중 하나라도 시각이 없으면 새 값으로 본다.
  * - 웹(GOSCA_LIVE_SYNC): updatedAt 이 기기 시각이라 서버 값과 비교하지 않는다. 웹 값은 /api/user/pass 를
  *   받은 그때의 서버 상태라 대개 맞지만, 그 요청이 서버 사건(입실·퇴실) 직전에 나간 응답일 수 있다.
  *   그래서 푸시를 받은 지 30초 안에는 웹 값이 상태(state·key)를 바꾸지 못하게 한다
@@ -169,7 +169,19 @@ export function decideLive(
 ): StoredLive | null {
   if (isForeignEnd(prev, next)) return null;
   if (source === "push") {
-    if (prev?.source !== "web" && !shouldApplyLive(prev, next)) return null;
+    // 웹 값도 서버 live_card 의 updatedAt(서버 시각)을 싣고, 웹 END 는 직전 값의 updatedAt 을 잇는다
+    // → 웹 저장값과도 순서를 가린다(퇴실 뒤 늦게 온 옛 푸시가 카드를 되살리지 않게, 2026-12-19).
+    if (!shouldApplyLive(prev, next)) return null;
+    // 웹 END 는 서버 시각을 몰라 직전 값의 시각을 이었다 → 같은 시각의 푸시는 그 옛 사건이므로 받지 않는다.
+    if (
+      prev?.source === "web" &&
+      prev.state === "END" &&
+      prev.updatedAt != null &&
+      next.updatedAt != null &&
+      next.updatedAt <= prev.updatedAt
+    ) {
+      return null;
+    }
   } else if (
     prev?.source === "push" &&
     prev.receivedAt != null &&
