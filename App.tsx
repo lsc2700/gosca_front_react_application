@@ -849,11 +849,12 @@ export default function App() {
                 return;
               }
               if (parsed.type === "GOSCA_WEB_READY") {
-                // 웹이 이벤트를 받을 준비가 됐다(약속 8-4). 받았다는 답이 없는 것을 다시 보낸다(우리 웹에서 온 것만)
-                if (!fromOurWeb) return;
-                pushOpenQueueRef.current?.webReady(
-                  (parsed as { pushAck?: unknown }).pushAck === 1,
-                );
+                // 웹이 이벤트를 받을 준비가 됐다(약속 8-4). 받았다는 답이 없는 누름을 다시 보낸다(고스카 웹에서 온 것만)
+                if (fromOurWeb) {
+                  pushOpenQueueRef.current?.webReady(
+                    (parsed as { pushAck?: unknown }).pushAck === 1,
+                  );
+                }
                 liveTokenRelayRef.current?.webReady();
                 return;
               }
@@ -1019,9 +1020,7 @@ export default function App() {
             }
           }}
           onLoadStart={() => {
-            // 푸시 누름 대기열은 페이지 바뀜을 여기서 가리지 않는다(웹 받음 확인·준비 신호로 다시 보냄).
-            // 아이폰 onLoadStart 는 실제 이동만 오므로, 끝날 때까지 옛 페이지의 받음 확인을 믿지 않는다
-            if (Platform.OS === "ios") pushOpenQueueRef.current?.pageLoadStarted();
+            // 푸시 누름 대기열은 페이지 바뀜을 여기서 가리지 않는다(웹 받음 확인·준비 신호로 다시 보냄)
             liveTokenRelayRef.current?.webUnloaded();
             loadFailedRef.current = false;
             if (!pageShownRef.current) setBootSplash(true);
