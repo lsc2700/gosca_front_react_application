@@ -92,18 +92,12 @@ function fnv1a(text: string): string {
   return h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0");
 }
 
-/**
- * 푸시 누름 받음 확인·준비 신호를 받을 웹인지(최상위 문서 주소 기준).
- * 설정 웹 주소와 같은 출처, 고스카 웹(*.gosca.co.kr, *.gosca-1.co.kr), 로컬 개발만 받는다 → 바깥 링크로 연 다른 사이트가
- * 신호를 흉내 내 최근 누름 내용을 다시 받아 가지 못하게 한다. 같은 문서 안 iframe 은 가리지 못한다(주소가 최상위 문서 것).
- */
+/** 웹 메시지(받음 확인·준비 신호)가 우리 웹 주소에서 왔는지. 다른 페이지가 흉내 내지 못하게 한다. */
 export function isSameWebOrigin(messageUrl: string | undefined, webUrl: string): boolean {
   const origin = (href: string | undefined) =>
     (href ?? "").match(/^(https?:\/\/[^/?#]+)/i)?.[1]?.toLowerCase() ?? "";
   const a = origin(messageUrl);
-  if (!a) return false;
-  if (a === origin(webUrl)) return true;
-  return /^https:\/\/([a-z0-9-]+\.)*gosca(-1)?\.co\.kr$/.test(a) || /^http:\/\/localhost(:\d+)?$/.test(a);
+  return a.length > 0 && a === origin(webUrl);
 }
 
 /** messageId 가 같은 누름은 10분 안에 한 번만. */
@@ -126,8 +120,8 @@ export const STALE_MS = 5 * 60_000;
  * - 보낸 누름은 웹이 그 화면으로 옮긴 뒤 받았다고 답(GOSCA_PUSH_OPEN_ACK)할 때까지 들고 있다가,
  *   새 페이지가 준비(GOSCA_WEB_READY)되면 다시 보낸다. 준비 신호를 아직 거치지 않은 누름은 늦게 와도(5분 안) 한 번 더,
  *   거친 누름은 60초 안의 것만.
- * - 받음 확인을 모르는 옛 웹(준비 신호에 pushAck 없음)은 준비 신호 = 그 전에 보낸 것은 받음으로 본다.
- *   이 앱은 웹(pushAck, 2026-12-18 배포)보다 늦게 나가므로 운영에서는 이 경로를 타지 않는다(출시 순서: 웹 먼저).
+ * - 받음 확인을 모르는 옛 웹(준비 신호에 pushAck 없음)은 예전처럼 준비 신호 = 그 전에 보낸 것은 받음으로 본다.
+ * - 아이폰은 실제 페이지 이동 중(onLoadStart~onLoadEnd)에 온 받음 확인을 믿지 않는다(곧 사라질 옛 페이지가 보낸 것).
  */
 export class PushOpenQueue {
   private seen = new Map<string, number>();
@@ -136,6 +130,7 @@ export class PushOpenQueue {
   private loaded = false;
   /** 웹이 받음 확인을 보내는 동안만 보낸 것을 들고 있는다 */
   private trackAcks = true;
+  private ignoreAcks = false;
 
   private readonly send: (data: PushData) => void;
   private readonly now: () => number;
@@ -167,7 +162,13 @@ export class PushOpenQueue {
   /** 웹뷰 로드가 끝났다(onLoadEnd). 들고 있던 것을 보낸다. */
   webLoaded(): void {
     this.loaded = true;
+    this.ignoreAcks = false;
     this.flushWaiting();
+  }
+
+  /** 실제 페이지 이동이 시작됐다(아이폰 onLoadStart 만). 끝날 때까지 받음 확인을 믿지 않는다. */
+  pageLoadStarted(): void {
+    this.ignoreAcks = true;
   }
 
   /**
@@ -177,6 +178,7 @@ export class PushOpenQueue {
   webReady(supportsAck: boolean): void {
     const now = this.now();
     this.loaded = true;
+    this.ignoreAcks = false;
     const again = this.unacked.filter(
       (item) =>
         now - item.sentAt <= STALE_MS &&
@@ -190,6 +192,7 @@ export class PushOpenQueue {
 
   /** 웹이 그 누름을 받았다(`GOSCA_PUSH_OPEN_ACK`, key = pushOpenKey). 다시 보내지 않는다. */
   ack(key: string): void {
+    if (this.ignoreAcks) return;
     this.unacked = this.unacked.filter((item) => item.key !== key);
   }
 

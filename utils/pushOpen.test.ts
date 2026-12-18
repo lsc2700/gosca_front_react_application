@@ -214,6 +214,19 @@ test("받음 확인을 모르는 옛 웹은 준비 신호 = 그 전 것은 받�
   assert.equal(queue.unackedCount, 0);
 });
 
+test("아이폰 실제 이동 중에 온 받음 확인은 믿지 않고 새 페이지에 다시 보낸다", () => {
+  const { queue, sent } = makeQueue();
+  queue.webLoaded();
+  queue.webReady(true);
+  queue.pageLoadStarted();
+  queue.push({ type: "CHAT_MESSAGE", messageId: "c1" });
+  queue.ack(pushOpenKey({ type: "CHAT_MESSAGE", messageId: "c1" })); // 사라질 옛 페이지
+  queue.webReady(true);
+  assert.equal(sent.length, 2);
+  queue.ack(pushOpenKey({ type: "CHAT_MESSAGE", messageId: "c1" }));
+  assert.equal(queue.unackedCount, 0);
+});
+
 test("내용 열쇠는 본문이 길어도 짧다(웹 512자 제한 안)", () => {
   const key = pushOpenKey({ type: "LIVE_CARD", title: "가".repeat(400), body: "나".repeat(2000) });
   assert.ok(key.startsWith("c:"));
@@ -227,10 +240,6 @@ test("받음 확인·준비 신호는 우리 웹 주소에서 온 것만 받는�
   assert.equal(isSameWebOrigin("https://apis.gosca-1.co.kr/storeMain/gosca/x?openInbox=1", web), true);
   assert.equal(isSameWebOrigin("https://APIS.gosca-1.co.kr/", web), true);
   assert.equal(isSameWebOrigin("https://evil.example.com/", web), false);
-  // 설정과 다른 고스카 웹(NFC 링크는 운영 주소로 열림)·로컬 개발
-  assert.equal(isSameWebOrigin("https://apis.gosca.co.kr/nfc/x", web), true);
-  assert.equal(isSameWebOrigin("http://localhost:3000/login/gosca", web), true);
-  assert.equal(isSameWebOrigin("http://apis.gosca.co.kr/", web), false);
   assert.equal(isSameWebOrigin("https://apis.gosca-1.co.kr.evil.com/", web), false);
   assert.equal(isSameWebOrigin(undefined, web), false);
 });
