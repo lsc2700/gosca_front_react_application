@@ -91,9 +91,19 @@ type Sent = { data: PushData; sentAt: number };
  * 안드로이드 react-native-webview 는 화면 안 주소 변경(history.pushState, SPA 이동)에도 onLoadStart 를 보내는데
  * 그 뒤 onLoadEnd 는 오지 않는다. 이때 진행률이 100 이라 loading:false 로 온다.
  * 이것을 「페이지가 내려감」으로 치면 대기열이 영영 보내지 않는다(2026-12-18 에뮬레이터에서 확인: 푸시를 눌러도 웹에 안 감).
+ * 아이폰은 진짜 이동에서도 loading:false 가 올 수 있어(이미 읽힌 페이지에서 이동) 거르지 않는다.
+ * 진행률로 못 거른 경우(광고 iframe 을 읽는 중의 SPA 이동)는 isPageLoadDone 으로 스스로 푼다.
  */
-export function isPageLoadStart(nativeEvent: { loading?: boolean } | null | undefined): boolean {
-  return nativeEvent?.loading !== false;
+export function isPageLoadStart(
+  nativeEvent: { loading?: boolean } | null | undefined,
+  platform: string,
+): boolean {
+  return !(platform === "android" && nativeEvent?.loading === false);
+}
+
+/** 멈춘 대기열을 onLoadEnd 없이도 풀어 줄 때: 페이지 읽기 중으로 멈춰 있고 진행률이 끝에 닿았다. */
+export function isPageLoadDone(waitingForLoad: boolean, progress: number | undefined): boolean {
+  return waitingForLoad && typeof progress === "number" && progress >= 1;
 }
 
 export class PushOpenQueue {

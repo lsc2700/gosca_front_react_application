@@ -31,6 +31,7 @@ import notifee, { EventType } from "@notifee/react-native";
 import * as Notifications from "expo-notifications";
 import {
   buildPushOpenScript,
+  isPageLoadDone,
   isPageLoadStart,
   PushOpenQueue,
   type PushData,
@@ -154,6 +155,8 @@ export default function App() {
   const devicePushTokenRef = useRef<string | null>(null);
   /** 푸시 누름 → 웹 GOSCA_PUSH_OPEN. 웹이 뜨기 전 누름은 들고 있다가 onLoadEnd 뒤에 보낸다. */
   const pushOpenQueueRef = useRef<PushOpenQueue | null>(null);
+  /** onLoadStart 로 대기열을 멈춘 뒤 아직 풀지 않았다(onLoadEnd·진행률 끝에서 푼다) */
+  const waitingForLoadRef = useRef(false);
   if (!pushOpenQueueRef.current) {
     pushOpenQueueRef.current = new PushOpenQueue((data: PushData) => {
       webviewRef.current?.injectJavaScript(
@@ -1006,7 +1009,8 @@ export default function App() {
           }}
           onLoadStart={(e) => {
             // 화면 안 주소 변경(안드로이드)은 페이지가 내려간 것이 아니다 → 대기열을 멈추지 않는다
-            if (isPageLoadStart(e.nativeEvent)) {
+            if (isPageLoadStart(e.nativeEvent, Platform.OS)) {
+              waitingForLoadRef.current = true;
               liveTokenRelayRef.current?.webUnloaded();
               pushOpenQueueRef.current?.webUnloaded();
             }
@@ -1015,6 +1019,12 @@ export default function App() {
             armLoadWatch();
           }}
           onLoadProgress={({ nativeEvent }) => {
+            // onLoadEnd 가 안 오는 시작(SPA 이동 등)으로 멈췄어도 다 읽히면 한 번 푼다
+            if (isPageLoadDone(waitingForLoadRef.current, nativeEvent.progress)) {
+              waitingForLoadRef.current = false;
+              pushOpenQueueRef.current?.webLoaded();
+              liveTokenRelayRef.current?.webLoaded();
+            }
             if (!hasWebViewPainted(nativeEvent.progress)) return;
             pageShownRef.current = true;
             clearRecoveryTimer();
@@ -1079,6 +1089,7 @@ export default function App() {
               webviewRef.current,
               devicePushTokenRef.current,
             );
+            waitingForLoadRef.current = false;
             pushOpenQueueRef.current?.webLoaded();
             liveTokenRelayRef.current?.webLoaded();
           }}

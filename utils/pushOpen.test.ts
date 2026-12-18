@@ -6,6 +6,7 @@ import {
   freshPendingPushOpens,
   isRemotePushTrigger,
   PENDING_MAX_AGE_MS,
+  isPageLoadDone,
   isPageLoadStart,
   isSilentPush,
   normalizePushData,
@@ -195,15 +196,31 @@ test("아이폰 expo-notifications 누름은 원격 푸시 trigger 만 받는다
   assert.equal(isRemotePushTrigger({}), false);
 });
 
-test("화면 안 주소 변경(loading:false)은 페이지 읽기 시작이 아니다 → 대기열이 멈추지 않는다", () => {
-  assert.equal(isPageLoadStart({ loading: false }), false);
-  assert.equal(isPageLoadStart({ loading: true }), true);
-  assert.equal(isPageLoadStart({}), true);
-  assert.equal(isPageLoadStart(undefined), true);
+test("안드로이드 화면 안 주소 변경(loading:false)은 페이지 읽기 시작이 아니다 → 대기열이 멈추지 않는다", () => {
+  assert.equal(isPageLoadStart({ loading: false }, "android"), false);
+  assert.equal(isPageLoadStart({ loading: true }, "android"), true);
+  assert.equal(isPageLoadStart({}, "android"), true);
+  assert.equal(isPageLoadStart(undefined, "android"), true);
+  // 아이폰은 진짜 이동에서도 loading:false 가 와서 거르지 않는다
+  assert.equal(isPageLoadStart({ loading: false }, "ios"), true);
   const { queue, sent } = makeQueue();
   queue.webLoaded();
   // SPA 이동: onLoadStart(loading:false) 는 webUnloaded 를 부르지 않는다
-  if (isPageLoadStart({ loading: false })) queue.webUnloaded();
+  if (isPageLoadStart({ loading: false }, "android")) queue.webUnloaded();
   queue.push({ type: "ADMIN_INBOX", pstore: "개발공간", noteId: "1", messageId: "m-spa" });
+  assert.equal(sent.length, 1);
+});
+
+test("onLoadEnd 없이 멈춘 대기열은 진행률이 끝에 닿으면 한 번 풀린다", () => {
+  assert.equal(isPageLoadDone(true, 1), true);
+  assert.equal(isPageLoadDone(true, 0.6), false);
+  assert.equal(isPageLoadDone(false, 1), false);
+  assert.equal(isPageLoadDone(true, undefined), false);
+  const { queue, sent } = makeQueue();
+  queue.webLoaded();
+  queue.webUnloaded(); // 광고 iframe 을 읽는 중의 SPA 이동(loading:true)
+  queue.push({ type: "ADMIN_INBOX", pstore: "개발공간", noteId: "2", messageId: "m-iframe" });
+  assert.equal(sent.length, 0);
+  if (isPageLoadDone(true, 1)) queue.webLoaded();
   assert.equal(sent.length, 1);
 });
