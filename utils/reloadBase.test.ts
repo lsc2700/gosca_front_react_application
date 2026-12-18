@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isOwnWebUrl, pickReloadBase } from "./reloadBase.ts";
+import { isOwnWebUrl, pickReloadBase, withReloadToken } from "./reloadBase.ts";
 
 const START = "https://apis.gosca.co.kr/login/gosca";
 
@@ -16,4 +16,13 @@ test("결제·바깥 주소나 빈 값은 시작 주소로", () => {
   assert.equal(pickReloadBase("", START), START);
   assert.equal(pickReloadBase(null, START), START);
   assert.equal(isOwnWebUrl("not a url", START), false);
+});
+
+test("새로고침 표시는 하나만 붙고 쿼리·해시·경로를 그대로 둔다", () => {
+  assert.equal(withReloadToken("https://apis.gosca.co.kr/login/gosca", 1), "https://apis.gosca.co.kr/login/gosca?_gosca_reload=1");
+  const once = withReloadToken("https://apis.gosca.co.kr/storeMain/G/1?tab=my#top", 1);
+  assert.equal(once, "https://apis.gosca.co.kr/storeMain/G/1?tab=my&_gosca_reload=1#top");
+  // 여러 번 눌러도 길이가 늘지 않는다
+  assert.equal(withReloadToken(once, 2), "https://apis.gosca.co.kr/storeMain/G/1?tab=my&_gosca_reload=2#top");
+  assert.equal(withReloadToken("https://a.gosca.co.kr/x?_gosca_reload=5&a=1&_gosca_reload", 3), "https://a.gosca.co.kr/x?a=1&_gosca_reload=3");
 });

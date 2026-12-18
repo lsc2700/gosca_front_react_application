@@ -86,7 +86,7 @@ import {
 } from "./utils/recoverDeadWebView";
 import Constants from "expo-constants";
 import { handleNfcWebMessage } from "./utils/nfcTagToken";
-import { pickReloadBase } from "./utils/reloadBase";
+import { pickReloadBase, withReloadToken } from "./utils/reloadBase";
 import { ensureNfcEnabled, injectNfcToWeb, prepareNfcScan, prepareNfcWrite, releaseNfc, subscribeGoscaNfc } from "./utils/goscaNfc";
 
 interface navType {
@@ -122,16 +122,6 @@ const url =
     : (Constants.expoConfig?.extra as { webUrl?: string } | undefined)?.webUrl ||
       FALLBACK_WEB_URL;
 
-/** 새로고침할 때만 주소를 바꿔 캐시된 화면 대신 최신 묶음을 받게 한다. */
-function withReloadToken(href: string): string {
-  try {
-    const next = new URL(href);
-    next.searchParams.set("_gosca_reload", String(Date.now()));
-    return next.toString();
-  } catch {
-    return href;
-  }
-}
 
 const nativeAppMeta = {
   version: String(Constants.expoConfig?.version ?? "4.1.10"),

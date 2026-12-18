@@ -23,3 +23,21 @@ export function pickReloadBase(current: string | null | undefined, startUrl: str
   if (current && isOwnWebUrl(current, startUrl)) return current;
   return startUrl;
 }
+
+/**
+ * 새로고침할 때만 주소를 바꿔 캐시된 화면 대신 최신 묶음을 받게 한다.
+ * RN 의 URL 폴리필은 searchParams 를 건드리면 쿼리를 두 번 붙이므로 문자열로 다룬다(2026-12-19).
+ * 기존 _gosca_reload 는 지우고, 해시(#) 앞에 하나만 붙인다.
+ */
+export function withReloadToken(href: string, now: number = Date.now()): string {
+  const hashAt = href.indexOf("#");
+  const base = hashAt >= 0 ? href.slice(0, hashAt) : href;
+  const hash = hashAt >= 0 ? href.slice(hashAt) : "";
+  const qAt = base.indexOf("?");
+  const path = qAt >= 0 ? base.slice(0, qAt) : base;
+  const kept = (qAt >= 0 ? base.slice(qAt + 1) : "")
+    .split("&")
+    .filter((part) => part !== "" && !/^_gosca_reload(=|$)/.test(part));
+  kept.push(`_gosca_reload=${now}`);
+  return `${path}?${kept.join("&")}${hash}`;
+}

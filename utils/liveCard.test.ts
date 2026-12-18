@@ -424,6 +424,9 @@ test("웹 값은 서버 푸시 직후 30초 동안 상태를 바꾸지 못한다
   const fromWeb = decideLive(null, parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 })!, "web", T0)!;
   assert.equal(decideLive(fromWeb, parseLive({ state: "END", pstore: "A", updatedAt: T0 + 1 })!, "push", T0 + 1)?.state, "END");
   assert.equal(decideLive(fromWeb, parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 - 60 })!, "push", T0 + 1), null);
+  // 웹 값의 시각(응답 시각)이 퇴실 END 푸시보다 늦어도 END 는 받는다
+  const lateWeb = decideLive(null, parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 + 5 })!, "web", T0 + 5)!;
+  assert.equal(decideLive(lateWeb, parseLive({ state: "END", pstore: "A", updatedAt: T0 + 4 })!, "push", T0 + 6)?.state, "END");
 });
 
 test("웹 END 뒤 늦게 온 옛 푸시는 카드를 되살리지 못한다", () => {
