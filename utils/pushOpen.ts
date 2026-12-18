@@ -86,6 +86,16 @@ const MAX_HELD = 10;
 
 type Sent = { data: PushData; sentAt: number };
 
+/**
+ * 웹뷰 onLoadStart 가 진짜 페이지 읽기 시작인지 가린다.
+ * 안드로이드 react-native-webview 는 화면 안 주소 변경(history.pushState, SPA 이동)에도 onLoadStart 를 보내는데
+ * 그 뒤 onLoadEnd 는 오지 않는다. 이때 진행률이 100 이라 loading:false 로 온다.
+ * 이것을 「페이지가 내려감」으로 치면 대기열이 영영 보내지 않는다(2026-12-18 에뮬레이터에서 확인: 푸시를 눌러도 웹에 안 감).
+ */
+export function isPageLoadStart(nativeEvent: { loading?: boolean } | null | undefined): boolean {
+  return nativeEvent?.loading !== false;
+}
+
 export class PushOpenQueue {
   private seen = new Map<string, number>();
   private waiting: PushData[] = [];

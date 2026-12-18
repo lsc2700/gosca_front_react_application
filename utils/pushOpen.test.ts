@@ -6,6 +6,7 @@ import {
   freshPendingPushOpens,
   isRemotePushTrigger,
   PENDING_MAX_AGE_MS,
+  isPageLoadStart,
   isSilentPush,
   normalizePushData,
   PushOpenQueue,
@@ -192,4 +193,17 @@ test("아이폰 expo-notifications 누름은 원격 푸시 trigger 만 받는다
   assert.equal(isRemotePushTrigger(null), false);
   assert.equal(isRemotePushTrigger({ type: "timeInterval" }), false);
   assert.equal(isRemotePushTrigger({}), false);
+});
+
+test("화면 안 주소 변경(loading:false)은 페이지 읽기 시작이 아니다 → 대기열이 멈추지 않는다", () => {
+  assert.equal(isPageLoadStart({ loading: false }), false);
+  assert.equal(isPageLoadStart({ loading: true }), true);
+  assert.equal(isPageLoadStart({}), true);
+  assert.equal(isPageLoadStart(undefined), true);
+  const { queue, sent } = makeQueue();
+  queue.webLoaded();
+  // SPA 이동: onLoadStart(loading:false) 는 webUnloaded 를 부르지 않는다
+  if (isPageLoadStart({ loading: false })) queue.webUnloaded();
+  queue.push({ type: "ADMIN_INBOX", pstore: "개발공간", noteId: "1", messageId: "m-spa" });
+  assert.equal(sent.length, 1);
 });
