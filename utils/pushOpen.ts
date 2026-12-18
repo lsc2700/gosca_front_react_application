@@ -67,15 +67,37 @@ export function normalizePushData(
 
 /** 같은 누름인지 가리는 키. messageId 가 없으면 내용으로 본다. */
 export function pushOpenKey(data: PushData): string {
-  if (data.messageId) return `id:${data.messageId}`;
-  return [
-    "c",
-    data.type ?? "",
-    data.roomId ?? "",
-    data.pstore ?? "",
-    data.title ?? "",
-    data.body ?? "",
-  ].join("|");
+  // 웹이 받음 확인으로 돌려주므로 짧게 둔다(웹은 512자 넘는 열쇠를 버린다)
+  if (data.messageId) return `id:${data.messageId.slice(0, 200)}`;
+  return `c:${fnv1a(
+    [
+      data.type ?? "",
+      data.roomId ?? "",
+      data.pstore ?? "",
+      data.title ?? "",
+      data.body ?? "",
+    ].join("|"),
+  )}`;
+}
+
+/** 내용 열쇠용 짧은 해시(FNV-1a 32비트 두 번, 16진수 16자) */
+function fnv1a(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193 ^ text.length;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ c, 0x5bd1e995) >>> 0;
+  }
+  return h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0");
+}
+
+/** 웹 메시지(받음 확인·준비 신호)가 우리 웹 주소에서 왔는지. 다른 페이지가 흉내 내지 못하게 한다. */
+export function isSameWebOrigin(messageUrl: string | undefined, webUrl: string): boolean {
+  const origin = (href: string | undefined) =>
+    (href ?? "").match(/^(https?:\/\/[^/?#]+)/i)?.[1]?.toLowerCase() ?? "";
+  const a = origin(messageUrl);
+  return a.length > 0 && a === origin(webUrl);
 }
 
 /** messageId 가 같은 누름은 10분 안에 한 번만. */
@@ -86,22 +108,29 @@ export const CONTENT_DEDUPE_MS = 3_000;
 export const RESEND_WINDOW_MS = 60_000;
 const MAX_HELD = 10;
 
-type Sent = { data: PushData; sentAt: number };
+type Sent = { data: PushData; key: string; sentAt: number; seenReady: boolean };
+/** 받았다는 답이 없는 누름이라도 이보다 오래되면 다시 보내지 않는다(늦게 화면이 갑자기 바뀌지 않게). */
+export const STALE_MS = 5 * 60_000;
 
 /**
  * 누름을 웹에 넘기는 대기열.
  * - 첫 페이지가 다 읽히기 전(onLoadEnd 전) 누름만 들고 있다. 그 뒤로는 바로 보낸다.
- * - 보낸 누름은 웹이 받았다고 답(GOSCA_PUSH_OPEN_ACK)할 때까지 들고 있다가,
- *   새 페이지가 준비(GOSCA_WEB_READY)되면 최근(60초 안) 것을 다시 보낸다.
- *   → 사라지는 페이지·리스너를 붙이기 전 페이지에 보낸 누름도 잃지 않고, 받은 누름은 다시 안 보낸다.
- * onLoadStart 로 페이지가 내려갔는지 가리지 않는다: 안드로이드는 화면 안 주소 변경에도 onLoadStart 를 보내고
- * onLoadEnd 는 안 보내 대기열이 멈췄다(2026-12-18 에뮬레이터 확인, 리뷰로 진행률 판정도 못 믿는 것 확인).
+ *   onLoadStart 로 페이지가 내려갔는지 가리지 않는다: 안드로이드는 화면 안 주소 변경에도 onLoadStart 를 보내고
+ *   onLoadEnd 는 안 보내 대기열이 멈췄다(2026-12-18 에뮬레이터 확인).
+ * - 보낸 누름은 웹이 그 화면으로 옮긴 뒤 받았다고 답(GOSCA_PUSH_OPEN_ACK)할 때까지 들고 있다가,
+ *   새 페이지가 준비(GOSCA_WEB_READY)되면 다시 보낸다. 준비 신호를 아직 거치지 않은 누름은 늦게 와도(5분 안) 한 번 더,
+ *   거친 누름은 60초 안의 것만.
+ * - 받음 확인을 모르는 옛 웹(준비 신호에 pushAck 없음)은 예전처럼 준비 신호 = 그 전에 보낸 것은 받음으로 본다.
+ * - 아이폰은 실제 페이지 이동 중(onLoadStart~onLoadEnd)에 온 받음 확인을 믿지 않는다(곧 사라질 옛 페이지가 보낸 것).
  */
 export class PushOpenQueue {
   private seen = new Map<string, number>();
   private waiting: PushData[] = [];
   private unacked: Sent[] = [];
   private loaded = false;
+  /** 웹이 받음 확인을 보내는 동안만 보낸 것을 들고 있는다 */
+  private trackAcks = true;
+  private ignoreAcks = false;
 
   private readonly send: (data: PushData) => void;
   private readonly now: () => number;
@@ -133,21 +162,38 @@ export class PushOpenQueue {
   /** 웹뷰 로드가 끝났다(onLoadEnd). 들고 있던 것을 보낸다. */
   webLoaded(): void {
     this.loaded = true;
+    this.ignoreAcks = false;
     this.flushWaiting();
   }
 
-  /** 새 페이지가 `GOSCA_WEB_READY` 를 보냈다. 웹이 받았다고 답하지 않은 최근 누름을 다시 보낸다. */
-  webReady(): void {
+  /** 실제 페이지 이동이 시작됐다(아이폰 onLoadStart 만). 끝날 때까지 받음 확인을 믿지 않는다. */
+  pageLoadStarted(): void {
+    this.ignoreAcks = true;
+  }
+
+  /**
+   * 새 페이지가 `GOSCA_WEB_READY` 를 보냈다. 받았다는 답이 없는 누름을 다시 보낸다.
+   * supportsAck: 그 웹이 받음 확인을 보내는지(준비 신호의 pushAck).
+   */
+  webReady(supportsAck: boolean): void {
     const now = this.now();
     this.loaded = true;
-    this.unacked = this.unacked.filter((item) => now - item.sentAt <= RESEND_WINDOW_MS);
-    for (const item of this.unacked) this.send(item.data);
+    this.ignoreAcks = false;
+    const again = this.unacked.filter(
+      (item) =>
+        now - item.sentAt <= STALE_MS &&
+        (!item.seenReady || now - item.sentAt <= RESEND_WINDOW_MS),
+    );
+    for (const item of again) this.send(item.data);
+    this.trackAcks = supportsAck;
+    this.unacked = supportsAck ? again.map((item) => ({ ...item, seenReady: true })) : [];
     this.flushWaiting();
   }
 
   /** 웹이 그 누름을 받았다(`GOSCA_PUSH_OPEN_ACK`, key = pushOpenKey). 다시 보내지 않는다. */
   ack(key: string): void {
-    this.unacked = this.unacked.filter((item) => pushOpenKey(item.data) !== key);
+    if (this.ignoreAcks) return;
+    this.unacked = this.unacked.filter((item) => item.key !== key);
   }
 
   /** 시험용: 아직 못 보낸 개수 */
@@ -169,7 +215,8 @@ export class PushOpenQueue {
 
   private deliver(data: PushData, now: number): void {
     this.send(data);
-    this.unacked.push({ data, sentAt: now });
+    if (!this.trackAcks) return;
+    this.unacked.push({ data, key: pushOpenKey(data), sentAt: now, seenReady: false });
     if (this.unacked.length > MAX_HELD) this.unacked.shift();
   }
 
