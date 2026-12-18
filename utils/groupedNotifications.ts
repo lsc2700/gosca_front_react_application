@@ -212,9 +212,25 @@ export async function ensureNotifeeChannels(): Promise<void> {
   });
 }
 
+/** 누름 때 어느 푸시인지 알 수 있게 data 에 messageId 를 넣는다(pushOpen 중복 거름). */
+function pressDataOf(
+  msg: FirebaseMessagingTypes.RemoteMessage,
+): Record<string, string | object | number> | undefined {
+  const data = msg.data ? { ...msg.data } : {};
+  if (msg.messageId && !data.messageId) {
+    data.messageId = msg.messageId;
+  }
+  return Object.keys(data).length > 0 ? data : undefined;
+}
+
 export async function displayGroupedAndroidNotification(
   msg: FirebaseMessagingTypes.RemoteMessage,
 ): Promise<void> {
+  // 약속 8-1: silent="1" 은 카드 갱신 전용. 보이는 알림을 만들지 않는다.
+  if (String(msg.data?.silent ?? "") === "1") {
+    return;
+  }
+  const pressData = pressDataOf(msg);
   const title = pickTitle(msg);
   const body = pickBody(msg);
   const displayLines = body.split("\n").filter((line) => line.length > 0);
@@ -224,7 +240,7 @@ export async function displayGroupedAndroidNotification(
     await notifee.displayNotification({
       title,
       body: collapsedBody,
-      data: msg.data,
+      data: pressData,
       ios: {
         sound: "default",
         foregroundPresentationOptions: {
@@ -251,7 +267,7 @@ export async function displayGroupedAndroidNotification(
     id: childId,
     title,
     body: collapsedBody,
-    data: msg.data,
+    data: pressData,
     android: {
       channelId,
       groupId: groupKey,
@@ -265,6 +281,8 @@ export async function displayGroupedAndroidNotification(
     id: summaryId,
     title: "고스카",
     body: `${GROUP_KIND_LABEL[groupKind]} ${count}건`,
+    // 묶음을 눌러도 마지막 알림 화면으로 가게 마지막 자식 data 를 싣는다.
+    data: pressData,
     android: {
       channelId,
       groupId: groupKey,

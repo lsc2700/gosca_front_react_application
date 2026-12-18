@@ -1,0 +1,189 @@
+/**
+ * 푸시 누름 → 웹 `GOSCA_PUSH_OPEN` 이벤트 (기획: 앱푸시_이동과_이용현황_라이브카드_기획.md 4-1, 8-4).
+ *
+ * - 누름은 여러 곳(RNFB opened/initial, notifee foreground/background/initial, expo-notifications)에서 들어온다.
+ *   모두 `PushOpenQueue.push` 하나로 모으고, 같은 누름이 두 번 오면 한 번만 넘긴다.
+ * - 웹이 아직 안 떴으면 들고 있다가 `onLoadEnd` 뒤에 보낸다.
+ * - 웹이 `GOSCA_WEB_READY` 를 보내면, 그 전에 보낸 것(웹이 리스너를 붙이기 전이라 놓쳤을 수 있음)을 한 번 더 보낸다.
+ *   중복은 웹이 detail.messageId 로 거른다.
+ *
+ * 이 파일은 React Native 를 쓰지 않는다(node:test 로 시험).
+ */
+
+export type PushData = Record<string, string>;
+
+export const PUSH_OPEN_EVENT = "GOSCA_PUSH_OPEN";
+
+/** 운영체제·FCM 이 붙이는 키. 웹 detail 에는 넘기지 않는다. */
+const DROP_KEYS = new Set(["aps", "fcm_options", "from", "collapse_key"]);
+
+function isDropKey(key: string): boolean {
+  return (
+    DROP_KEYS.has(key) || key.startsWith("google.") || key.startsWith("gcm.")
+  );
+}
+
+/**
+ * 누른 푸시의 data 를 문자열 맵으로 고른다. messageId 가 있으면 detail.messageId 로 넣는다(웹 중복 거름용).
+ * 아무 값도 없으면 null.
+ */
+export function normalizePushData(
+  raw: unknown,
+  messageId?: string | null,
+): PushData | null {
+  if (!raw || typeof raw !== "object") return null;
+  const src = raw as Record<string, unknown>;
+  const out: PushData = {};
+  for (const [key, value] of Object.entries(src)) {
+    if (value == null || isDropKey(key)) continue;
+    if (typeof value === "string") {
+      out[key] = value;
+    } else if (typeof value === "number" || typeof value === "boolean") {
+      out[key] = String(value);
+    } else {
+      try {
+        out[key] = JSON.stringify(value);
+      } catch {
+        /* 못 바꾸는 값은 버린다 */
+      }
+    }
+  }
+  const idCandidates = [
+    messageId,
+    out.messageId,
+    src["gcm.message_id"],
+    src["google.message_id"],
+  ];
+  for (const id of idCandidates) {
+    if (typeof id === "string" && id.length > 0) {
+      out.messageId = id;
+      break;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/** 같은 누름인지 가리는 키. messageId 가 없으면 내용으로 본다. */
+export function pushOpenKey(data: PushData): string {
+  if (data.messageId) return `id:${data.messageId}`;
+  return [
+    "c",
+    data.type ?? "",
+    data.roomId ?? "",
+    data.pstore ?? "",
+    data.title ?? "",
+    data.body ?? "",
+  ].join("|");
+}
+
+/** messageId 가 같은 누름은 10분 안에 한 번만. */
+export const ID_DEDUPE_MS = 10 * 60_000;
+/** messageId 가 없는 누름(라이브 카드 등)은 여러 곳에서 동시에 들어온 것만 거른다. */
+export const CONTENT_DEDUPE_MS = 3_000;
+/** 웹 준비 신호 전에 보낸 것은 이 시간 안의 것만 다시 보낸다. */
+export const RESEND_WINDOW_MS = 60_000;
+const MAX_HELD = 10;
+
+type Sent = { data: PushData; sentAt: number };
+
+export class PushOpenQueue {
+  private seen = new Map<string, number>();
+  private waiting: PushData[] = [];
+  private unacked: Sent[] = [];
+  private loaded = false;
+  private acked = false;
+
+  private readonly send: (data: PushData) => void;
+  private readonly now: () => number;
+
+  constructor(send: (data: PushData) => void, now: () => number = Date.now) {
+    this.send = send;
+    this.now = now;
+  }
+
+  /** 누름 하나를 받는다. 중복이면 false. */
+  push(data: PushData | null | undefined): boolean {
+    if (!data) return false;
+    const now = this.now();
+    this.prune(now);
+    const key = pushOpenKey(data);
+    const prev = this.seen.get(key);
+    const ttl = data.messageId ? ID_DEDUPE_MS : CONTENT_DEDUPE_MS;
+    if (prev !== undefined && now - prev < ttl) return false;
+    this.seen.set(key, now);
+    if (this.loaded) {
+      this.deliver(data, now);
+    } else {
+      this.waiting.push(data);
+      if (this.waiting.length > MAX_HELD) this.waiting.shift();
+    }
+    return true;
+  }
+
+  /** 웹뷰가 새 페이지를 읽기 시작했다(onLoadStart). */
+  webUnloaded(): void {
+    this.loaded = false;
+    this.acked = false;
+    this.unacked = [];
+  }
+
+  /** 웹뷰 로드가 끝났다(onLoadEnd). 들고 있던 것을 보낸다. */
+  webLoaded(): void {
+    this.loaded = true;
+    this.flushWaiting();
+  }
+
+  /** 웹이 `GOSCA_WEB_READY` 를 보냈다. 그 전에 보낸 것을 한 번 더 보낸다. */
+  webReady(): void {
+    const now = this.now();
+    this.loaded = true;
+    this.acked = true;
+    const resend = this.unacked.filter(
+      (item) => now - item.sentAt <= RESEND_WINDOW_MS,
+    );
+    this.unacked = [];
+    for (const item of resend) this.send(item.data);
+    this.flushWaiting();
+  }
+
+  /** 시험용: 아직 못 보낸 개수 */
+  get waitingCount(): number {
+    return this.waiting.length;
+  }
+
+  private flushWaiting(): void {
+    const items = this.waiting;
+    this.waiting = [];
+    const now = this.now();
+    for (const data of items) this.deliver(data, now);
+  }
+
+  private deliver(data: PushData, now: number): void {
+    this.send(data);
+    if (!this.acked) {
+      this.unacked.push({ data, sentAt: now });
+      if (this.unacked.length > MAX_HELD) this.unacked.shift();
+    }
+  }
+
+  private prune(now: number): void {
+    for (const [key, at] of this.seen) {
+      if (now - at >= ID_DEDUPE_MS) this.seen.delete(key);
+    }
+  }
+}
+
+/**
+ * 웹에 넣을 스크립트. detail 은 문자열로 한 번 더 감싸 JSON.parse 한다(특수문자 안전).
+ * legacyScript: 쪽지 type 일 때 옛 웹 호환 이벤트(GOSCA_OPEN_INBOX_NOTES / GOSCA_OPEN_ADMIN_INBOX) 스크립트.
+ */
+export function buildPushOpenScript(data: PushData, legacyScript = ""): string {
+  const encoded = JSON.stringify(JSON.stringify(data));
+  const main = `(function(){try{var d=JSON.parse(${encoded});window.dispatchEvent(new CustomEvent('${PUSH_OPEN_EVENT}',{detail:d}));}catch(e){}})();`;
+  return `${main}${legacyScript}true;`;
+}
+
+/** 서버 약속 8-1: silent="1" 이면 보이는 알림을 만들지 않는다. */
+export function isSilentPush(data?: Record<string, unknown> | null): boolean {
+  return String(data?.silent ?? "") === "1";
+}

@@ -28,6 +28,26 @@ import {
   isInboxPushType,
 } from "./utils/openInboxFromPush";
 import notifee, { EventType } from "@notifee/react-native";
+import * as Notifications from "expo-notifications";
+import {
+  buildPushOpenScript,
+  PushOpenQueue,
+  type PushData,
+} from "./utils/pushOpen";
+import {
+  pushDataFromExpoResponse,
+  pushDataFromNotifee,
+  pushDataFromRemoteMessage,
+  setPushOpenListener,
+  takeRememberedPushOpens,
+} from "./utils/pushOpenNative";
+import {
+  startLiveCardTicker,
+  syncLive,
+  syncLiveFromPush,
+} from "./utils/liveSync";
+import { liveWebPath, parseLiveDeepLink } from "./utils/liveActivityState";
+import * as LiveActivity from "./modules/gosca-live-activity";
 import {
   buildInjectAdMobResultScript,
   buildInjectNotificationPermissionResultScript,
@@ -130,6 +150,56 @@ export default function App() {
     });
   }, []);
   const devicePushTokenRef = useRef<string | null>(null);
+  /** 푸시 누름 → 웹 GOSCA_PUSH_OPEN. 웹이 뜨기 전 누름은 들고 있다가 onLoadEnd 뒤에 보낸다. */
+  const pushOpenQueueRef = useRef<PushOpenQueue | null>(null);
+  if (!pushOpenQueueRef.current) {
+    pushOpenQueueRef.current = new PushOpenQueue((data: PushData) => {
+      webviewRef.current?.injectJavaScript(
+        buildPushOpenScript(
+          data,
+          isInboxPushType(data) ? buildOpenInboxNotesScript() : "",
+        ),
+      );
+    });
+  }
+  const openFromPush = useCallback((data: PushData | null) => {
+    pushOpenQueueRef.current?.push(data);
+  }, []);
+  /** 아이폰 라이브 액티비티 토큰. 웹이 받아 fcm-service 에 올린다(약속 8-3, 8-4). */
+  const liveActivityTokensRef = useRef<
+    Partial<Record<"START" | "ACTIVITY", string>>
+  >({});
+  const webLoadedRef = useRef(false);
+  const injectLiveActivityTokens = useCallback(() => {
+    if (!webLoadedRef.current) return;
+    for (const [kind, token] of Object.entries(liveActivityTokensRef.current)) {
+      if (!token) continue;
+      const detail = JSON.stringify(JSON.stringify({ kind, token }));
+      webviewRef.current?.injectJavaScript(
+        `(function(){try{window.dispatchEvent(new CustomEvent('goscaLiveActivityToken',{detail:JSON.parse(${detail})}));}catch(e){}})();true;`,
+      );
+    }
+  }, []);
+  useEffect(() => {
+    return LiveActivity.addTokenListener((event) => {
+      if (!event?.token) return;
+      if (liveActivityTokensRef.current[event.kind] === event.token) return;
+      liveActivityTokensRef.current[event.kind] = event.token;
+      injectLiveActivityTokens();
+    });
+  }, [injectLiveActivityTokens]);
+  // 안드로이드 이용 현황 카드: 앱이 앞에 있을 때 1분마다 게이지를 다시 그린다.
+  useEffect(() => {
+    let stop = AppState.currentState === "active" ? startLiveCardTicker() : () => {};
+    const sub = AppState.addEventListener("change", (state) => {
+      stop();
+      stop = state === "active" ? startLiveCardTicker() : () => {};
+    });
+    return () => {
+      stop();
+      sub.remove();
+    };
+  }, []);
   // const [location, setLocation] = useState<locationData>({
   //   platform: Platform.OS,
   //   accuracy: null,
@@ -188,9 +258,36 @@ export default function App() {
         prev.uri === next ? prev : { key: prev.key + 1, uri: next },
       );
     };
-    void Linking.getInitialURL().then(openNfcLink);
+    /** 라이브 액티비티를 누르면 `<scheme>://live?pstore=` → 웹 이용 현황(약속 8-3) */
+    const openLiveLink = (incoming: string | null): boolean => {
+      const pstore = parseLiveDeepLink(incoming);
+      if (pstore == null) return false;
+      if (!pstore) return true;
+      const path = liveWebPath(pstore);
+      if (pageShownRef.current && webviewRef.current) {
+        webviewRef.current.injectJavaScript(
+          `(function(){try{var p=${JSON.stringify(path)};if(location.pathname+location.search!==p){location.assign(p);}}catch(e){}})();true;`,
+        );
+        return true;
+      }
+      let origin = "https://apis.gosca.co.kr";
+      const base = currentUriRef.current || url;
+      const matched = base.match(/^(https?:\/\/[^/?#]+)/i);
+      if (matched) origin = matched[1];
+      const next = `${origin}${path}`;
+      currentUriRef.current = next;
+      setWebViewSession((prev) =>
+        prev.uri === next ? prev : { key: prev.key + 1, uri: next },
+      );
+      return true;
+    };
+    const openLink = (incoming: string | null) => {
+      if (openLiveLink(incoming)) return;
+      openNfcLink(incoming);
+    };
+    void Linking.getInitialURL().then(openLink);
     const sub = Linking.addEventListener("url", ({ url: incoming }) =>
-      openNfcLink(incoming),
+      openLink(incoming),
     );
     return () => sub.remove();
   }, []);
@@ -326,13 +423,20 @@ export default function App() {
     let foregroundMessageUnsub: (() => void) | undefined;
     let openedUnsub: (() => void) | undefined;
     let notifeeUnsub: (() => void) | undefined;
+    let expoResponseSub: { remove: () => void } | undefined;
+    let appStateSub: { remove: () => void } | undefined;
 
-    const openInboxIfNeeded = (data?: Record<string, unknown> | null) => {
-      if (!isInboxPushType(data)) {
-        return;
-      }
-      webviewRef.current?.injectJavaScript(buildOpenInboxNotesScript());
+    // 백그라운드(notifee onBackgroundEvent)에서 저장해 둔 누름
+    const pushListenerUnsub = setPushOpenListener(openFromPush);
+    const drainRemembered = () => {
+      void takeRememberedPushOpens().then((items) => {
+        items.forEach((item) => openFromPush(item));
+      });
     };
+    drainRemembered();
+    appStateSub = AppState.addEventListener("change", (state) => {
+      if (state === "active") drainRemembered();
+    });
 
     void (async () => {
       // iOS: ATT(광고)와 알림 권한을 동시에 띄우면 최신 기종에서 둘째 창이 안 뜬다.
@@ -371,37 +475,61 @@ export default function App() {
     });
 
     foregroundMessageUnsub = messaging().onMessage(async (remoteMessage) => {
+      await syncLiveFromPush(remoteMessage.data);
+      // silent="1" 은 displayGroupedAndroidNotification 안에서 거른다.
       await displayGroupedAndroidNotification(remoteMessage);
       if (isInboxPushType(remoteMessage.data)) {
         webviewRef.current?.injectJavaScript(buildRefreshInboxNotesScript());
       }
     });
+    // 누름 받는 곳 전부 → openFromPush (중복은 대기열이 거른다)
     openedUnsub = messaging().onNotificationOpenedApp((remoteMessage) => {
-      openInboxIfNeeded(remoteMessage.data);
+      openFromPush(pushDataFromRemoteMessage(remoteMessage));
     });
     void messaging()
       .getInitialNotification()
       .then((remoteMessage) => {
-        if (remoteMessage) {
-          openInboxIfNeeded(remoteMessage.data);
-        }
+        openFromPush(pushDataFromRemoteMessage(remoteMessage));
+      })
+      .catch(() => {
+        /* noop */
+      });
+    // 안드로이드: 앱이 꺼져 있을 때 notifee 알림을 눌러 켠 경우
+    void notifee
+      .getInitialNotification()
+      .then((initial) => {
+        openFromPush(pushDataFromNotifee(initial?.notification));
       })
       .catch(() => {
         /* noop */
       });
     notifeeUnsub = notifee.onForegroundEvent(({ type, detail }) => {
       if (type === EventType.PRESS) {
-        openInboxIfNeeded(detail.notification?.data);
+        openFromPush(pushDataFromNotifee(detail.notification));
       }
     });
+    // 아이폰: OS 가 그린 알림의 누름을 expo-notifications 가 먼저 가져가는 경우 대비
+    if (Platform.OS === "ios") {
+      void Notifications.getLastNotificationResponseAsync()
+        .then((response) => openFromPush(pushDataFromExpoResponse(response)))
+        .catch(() => {
+          /* noop */
+        });
+      expoResponseSub = Notifications.addNotificationResponseReceivedListener(
+        (response) => openFromPush(pushDataFromExpoResponse(response)),
+      );
+    }
 
     return () => {
       tokenRefreshUnsub?.();
       foregroundMessageUnsub?.();
       openedUnsub?.();
       notifeeUnsub?.();
+      expoResponseSub?.remove();
+      appStateSub?.remove();
+      pushListenerUnsub();
     };
-  }, []);
+  }, [openFromPush]);
 
   const close = () => {
     Alert.alert("종료하시겠어요?", "확인을 누르면 종료합니다.", [
@@ -709,6 +837,17 @@ export default function App() {
               ) {
                 return;
               }
+              if (parsed.type === "GOSCA_WEB_READY") {
+                // 웹이 이벤트를 받을 준비가 됐다(약속 8-4). 그 전에 보낸 것을 다시 보낸다.
+                pushOpenQueueRef.current?.webReady();
+                injectLiveActivityTokens();
+                return;
+              }
+              if (parsed.type === "GOSCA_LIVE_SYNC") {
+                // 웹이 이용 현황(/api/user/pass)으로 맞춘 카드 값(약속 8-4)
+                void syncLive((parsed as { live?: unknown }).live);
+                return;
+              }
               if (parsed.type === "GOSCA_HARD_RELOAD") {
                 reloadFreshWeb();
                 return;
@@ -866,6 +1005,8 @@ export default function App() {
             }
           }}
           onLoadStart={() => {
+            webLoadedRef.current = false;
+            pushOpenQueueRef.current?.webUnloaded();
             loadFailedRef.current = false;
             if (!pageShownRef.current) setBootSplash(true);
             armLoadWatch();
@@ -935,6 +1076,9 @@ export default function App() {
               webviewRef.current,
               devicePushTokenRef.current,
             );
+            webLoadedRef.current = true;
+            pushOpenQueueRef.current?.webLoaded();
+            injectLiveActivityTokens();
           }}
         />
         {/* adMobReady 시점에 preload, 완료 화면 메시지로 visible만 켠다 */}

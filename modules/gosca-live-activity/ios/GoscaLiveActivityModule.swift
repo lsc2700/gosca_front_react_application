@@ -1,0 +1,134 @@
+import ActivityKit
+import ExpoModulesCore
+import Foundation
+
+/// 이용 현황 라이브 액티비티를 앱에서 시작·갱신·종료하고, 서버 발송용 토큰을 JS 로 넘긴다.
+/// iOS 16.2 미만은 아무것도 하지 않는다(앱 최소 버전 15.1).
+public class GoscaLiveActivityModule: Module {
+  private var observeTasks: [Task<Void, Never>] = []
+  private var watchedActivityIds = Set<String>()
+
+  public func definition() -> ModuleDefinition {
+    Name("GoscaLiveActivity")
+    Events("onPushToStartToken", "onActivityToken")
+
+    Function("isSupported") { () -> Bool in
+      if #available(iOS 16.2, *) {
+        return ActivityAuthorizationInfo().areActivitiesEnabled
+      }
+      return false
+    }
+
+    /// 같은 지점 카드가 있으면 갱신, 다른 지점 카드는 닫고 새로 연다.
+    AsyncFunction("start") { (pstore: String, state: [String: Any]) async throws -> Void in
+      guard #available(iOS 16.2, *) else { return }
+      try await self.startOrUpdate(pstore: pstore, raw: state)
+    }
+
+    AsyncFunction("update") { (state: [String: Any]) async throws -> Void in
+      guard #available(iOS 16.2, *) else { return }
+      let content = try Self.decodeState(state)
+      for activity in Activity<GoscaUseAttributes>.activities {
+        await activity.update(ActivityContent(state: content, staleDate: Self.staleDate(content)))
+      }
+    }
+
+    AsyncFunction("end") { () async -> Void in
+      guard #available(iOS 16.2, *) else { return }
+      await Self.endAll(except: nil)
+    }
+
+    OnStartObserving {
+      self.startObserving()
+    }
+
+    OnStopObserving {
+      self.stopObserving()
+    }
+  }
+
+  @available(iOS 16.2, *)
+  private func startOrUpdate(pstore: String, raw: [String: Any]) async throws {
+    let content = try Self.decodeState(raw)
+    let activityContent = ActivityContent(state: content, staleDate: Self.staleDate(content))
+    await Self.endAll(except: pstore)
+    if let current = Activity<GoscaUseAttributes>.activities.first(where: { $0.attributes.pstore == pstore }) {
+      await current.update(activityContent)
+      return
+    }
+    guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+    let activity = try Activity.request(
+      attributes: GoscaUseAttributes(pstore: pstore),
+      content: activityContent,
+      pushType: .token
+    )
+    watchActivityToken(activity)
+  }
+
+  @available(iOS 16.2, *)
+  private static func endAll(except pstore: String?) async {
+    for activity in Activity<GoscaUseAttributes>.activities where activity.attributes.pstore != pstore {
+      await activity.end(nil, dismissalPolicy: .immediate)
+    }
+  }
+
+  @available(iOS 16.1, *)
+  private static func decodeState(_ raw: [String: Any]) throws -> GoscaUseAttributes.ContentState {
+    let data = try JSONSerialization.data(withJSONObject: raw)
+    return try JSONDecoder().decode(GoscaUseAttributes.ContentState.self, from: data)
+  }
+
+  /// 끝난 뒤 30분이 지나면 시스템이 낡은 카드로 표시한다.
+  @available(iOS 16.1, *)
+  private static func staleDate(_ state: GoscaUseAttributes.ContentState) -> Date? {
+    guard let end = state.endAt else { return nil }
+    return Date(timeIntervalSince1970: end + 30 * 60)
+  }
+
+  private func startObserving() {
+    guard #available(iOS 16.2, *) else { return }
+    stopObserving()
+    if #available(iOS 17.2, *) {
+      observeTasks.append(Task { [weak self] in
+        for await data in Activity<GoscaUseAttributes>.pushToStartTokenUpdates {
+          self?.sendEvent("onPushToStartToken", ["kind": "START", "token": Self.hex(data)])
+        }
+      })
+    }
+    for activity in Activity<GoscaUseAttributes>.activities {
+      watchActivityToken(activity)
+    }
+    // 서버 push-to-start 로 앱 밖에서 시작된 카드도 토큰을 받는다.
+    observeTasks.append(Task { [weak self] in
+      for await activity in Activity<GoscaUseAttributes>.activityUpdates {
+        self?.watchActivityToken(activity)
+      }
+    })
+  }
+
+  private func stopObserving() {
+    observeTasks.forEach { $0.cancel() }
+    observeTasks.removeAll()
+    watchedActivityIds.removeAll()
+  }
+
+  @available(iOS 16.2, *)
+  private func watchActivityToken(_ activity: Activity<GoscaUseAttributes>) {
+    guard !watchedActivityIds.contains(activity.id) else { return }
+    watchedActivityIds.insert(activity.id)
+    let pstore = activity.attributes.pstore
+    observeTasks.append(Task { [weak self] in
+      for await data in activity.pushTokenUpdates {
+        self?.sendEvent("onActivityToken", [
+          "kind": "ACTIVITY",
+          "token": Self.hex(data),
+          "pstore": pstore,
+        ])
+      }
+    })
+  }
+
+  private static func hex(_ data: Data) -> String {
+    data.map { String(format: "%02x", $0) }.joined()
+  }
+}

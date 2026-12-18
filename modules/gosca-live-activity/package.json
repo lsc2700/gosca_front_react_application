@@ -1,0 +1,10 @@
+{
+  "name": "gosca-live-activity",
+  "version": "1.0.0",
+  "description": "아이폰 이용 현황 라이브 액티비티를 시작·갱신·종료하고 푸시 토큰을 받는다.",
+  "main": "index.ts",
+  "license": "UNLICENSED",
+  "peerDependencies": {
+    "expo": "*"
+  }
+}
