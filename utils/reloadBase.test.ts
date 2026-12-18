@@ -16,6 +16,10 @@ test("결제·바깥 주소나 빈 값은 시작 주소로", () => {
   assert.equal(pickReloadBase("", START), START);
   assert.equal(pickReloadBase(null, START), START);
   assert.equal(isOwnWebUrl("not a url", START), false);
+  // 결제 결과 POST 같은 서버 API 주소는 다시 열지 않는다
+  assert.equal(pickReloadBase("https://apis.gosca.co.kr/api/kis/result", START), START);
+  assert.equal(pickReloadBase("https://apis.gosca.co.kr/api", START), START);
+  assert.equal(pickReloadBase("https://apis.gosca.co.kr/apiary", START), "https://apis.gosca.co.kr/apiary");
 });
 
 test("새로고침 표시는 하나만 붙고 쿼리·해시·경로를 그대로 둔다", () => {

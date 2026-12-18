@@ -19,8 +19,20 @@ export function isOwnWebUrl(href: string, startUrl: string): boolean {
   }
 }
 
+/**
+ * 다시 열 수 있는 화면 주소인지. 우리 도메인이어도 서버 API(/api/…, PG 결제 결과 POST 등)는
+ * 데이터 없이 GET 으로 다시 열면 실패 화면이 되므로 시작 주소로 연다.
+ */
+function isReloadablePage(href: string): boolean {
+  try {
+    return !/^\/api(\/|$)/i.test(new URL(href).pathname);
+  } catch {
+    return false;
+  }
+}
+
 export function pickReloadBase(current: string | null | undefined, startUrl: string): string {
-  if (current && isOwnWebUrl(current, startUrl)) return current;
+  if (current && isOwnWebUrl(current, startUrl) && isReloadablePage(current)) return current;
   return startUrl;
 }
 
