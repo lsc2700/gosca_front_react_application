@@ -31,7 +31,6 @@ import notifee, { EventType } from "@notifee/react-native";
 import * as Notifications from "expo-notifications";
 import {
   buildPushOpenScript,
-  isPageLoadStart,
   PushOpenQueue,
   type PushData,
 } from "./utils/pushOpen";
@@ -1004,12 +1003,9 @@ export default function App() {
               /* noop */
             }
           }}
-          onLoadStart={(e) => {
-            // 화면 안 주소 변경(안드로이드)은 페이지가 내려간 것이 아니다 → 대기열을 멈추지 않는다
-            if (isPageLoadStart(e.nativeEvent)) {
-              liveTokenRelayRef.current?.webUnloaded();
-              pushOpenQueueRef.current?.webUnloaded();
-            }
+          onLoadStart={() => {
+            liveTokenRelayRef.current?.webUnloaded();
+            pushOpenQueueRef.current?.webUnloaded();
             loadFailedRef.current = false;
             if (!pageShownRef.current) setBootSplash(true);
             armLoadWatch();
