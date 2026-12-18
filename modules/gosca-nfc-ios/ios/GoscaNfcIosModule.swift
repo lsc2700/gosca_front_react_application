@@ -104,7 +104,9 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
 
   private func beginSession() {
     let open = {
-      guard NFCNDEFReaderSession.readingAvailable else {
+      // NFC 사용 문구가 없는 앱(르하임·앤딩)은 세션을 열면 강제 종료된다 → 지원 안 함으로 알린다.
+      let usage = Bundle.main.object(forInfoDictionaryKey: "NFCReaderUsageDescription") as? String
+      guard usage?.isEmpty == false, NFCNDEFReaderSession.readingAvailable else {
         self.onEvent?("scan-unsupported", nil)
         self.presentUnavailable()
         return
@@ -116,6 +118,11 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
       next.alertMessage = "아이폰 위쪽을 스티커에 대 주세요"
       self.session = next
       next.begin()
+      // 웹은 20초 기다린다. 그보다 먼저 창을 닫아(scan-dismissed) 웹 실패 안내 뒤 늦게 읽히는 일을 막는다.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 19) { [weak self, weak next] in
+        guard let self, let next, self.session === next, !self.readOk else { return }
+        next.invalidate()
+      }
     }
     if Thread.isMainThread {
       open()

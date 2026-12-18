@@ -45,6 +45,8 @@ export const GAUGE_RED = "#DC2626";
 
 /** 끝난 뒤 END 를 못 받아도 이만큼 지나면 카드를 닫는다(초). */
 export const STALE_AFTER_END_SEC = 30 * 60;
+/** 종료 시각이 없는 카드(기간권·고정석 등)는 마지막으로 받은 때부터 이 시간 뒤 낡은 것으로 본다(END 유실 대비, 초). */
+export const STALE_WITHOUT_END_SEC = 12 * 60 * 60;
 
 const STATES: LiveState[] = ["WAITING", "IN_USE", "END"];
 
@@ -219,9 +221,16 @@ export function nextStageAt(live: Live, nowSec: number): number | null {
 }
 
 /** END 거나, 끝난 지 30분이 지난 카드 */
-export function isLiveStale(live: Live, nowSec: number): boolean {
+export function isLiveStale(live: Live & { receivedAt?: number }, nowSec: number): boolean {
   if (live.state === "END") return true;
-  return !!live.endAt && nowSec > live.endAt + STALE_AFTER_END_SEC;
+  if (live.endAt) return nowSec > live.endAt + STALE_AFTER_END_SEC;
+  const seen = noEndSeenAt(live);
+  return seen != null && nowSec > seen + STALE_WITHOUT_END_SEC;
+}
+
+/** 종료 시각 없는 카드의 기준 시각: 기기가 받은 때, 없으면 서버 갱신 시각. */
+function noEndSeenAt(live: Live & { receivedAt?: number }): number | undefined {
+  return live.receivedAt ?? live.updatedAt;
 }
 
 /** 3시간 20분 / 45분 */
@@ -295,7 +304,7 @@ export function liveTexts(live: Live, nowSec: number): LiveTexts {
  * - 시계: endAt 이 있으면 거꾸로(마감·종료까지), 없으면 오늘 첫 입실(없으면 시작)부터 경과
  */
 export function buildLiveCardNotification(
-  live: Live,
+  live: Live & { receivedAt?: number },
   nowMs: number,
 ): Notification | null {
   if (live.state === "END") return null;
@@ -324,6 +333,11 @@ export function buildLiveCardNotification(
   if (live.endAt) {
     // END 를 못 받아도 끝난 지 30분 뒤에는 기기가 카드를 지운다.
     const left = (live.endAt + STALE_AFTER_END_SEC) * 1000 - nowMs;
+    if (left > 0) android.timeoutAfter = left;
+  } else {
+    // 종료 시각이 없어도 END 를 못 받으면 12시간 뒤 기기가 지운다(앱이 꺼져 있어도).
+    const seen = noEndSeenAt(live);
+    const left = seen != null ? (seen + STALE_WITHOUT_END_SEC) * 1000 - nowMs : 0;
     if (left > 0) android.timeoutAfter = left;
   }
   if (live.endAt && !ended) {
@@ -361,7 +375,7 @@ export type AndroidLiveAction =
  * → 대기(WAITING)에서 종료 시각 없는 이용 중으로 바뀌거나 카드를 닫을 때 옛 예약이 카드를 되살리지 않는다.
  */
 export function planAndroidLive(
-  live: Live | null,
+  live: (Live & { receivedAt?: number }) | null,
   nowMs: number,
 ): AndroidLiveAction[] {
   const actions: AndroidLiveAction[] = [{ kind: "cancelTrigger" }];

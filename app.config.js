@@ -42,5 +42,7 @@ if (webUrl && config.expo && config.expo.extra) {
 }
 
 /** NFC 입실 권한은 NFC 를 쓰는 고스카 앱만(다른 두 앱 프로필에는 NFC 기능이 없다). */
-const withNfc = variant === "gosca" ? withIosNfc(config) : config;
-module.exports = liveActivityOn ? withLiveActivity(withNfc) : withNfc;
+// 플러그인은 expo 객체에 적용해야 mods 가 읽힌다(바깥 객체 맨 위 키는 버려진다).
+if (config.expo && variant === "gosca") config.expo = withIosNfc(config.expo);
+if (config.expo && liveActivityOn) config.expo = withLiveActivity(config.expo);
+module.exports = config;

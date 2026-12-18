@@ -307,7 +307,7 @@ test("위젯 화면·모듈·설정이 약속대로 묶여 있다", () => {
   const appConfig = fs.readFileSync("app.config.js", "utf8");
   assert.ok(appConfig.includes('"@bacons/apple-targets"'));
   assert.ok(appConfig.includes('process.env.GOSCA_LIVE_ACTIVITY === "1"'));
-  assert.ok(appConfig.includes("liveActivityOn ? withLiveActivity(withNfc) : withNfc"));
+  assert.ok(appConfig.includes("config.expo = withLiveActivity(config.expo)"));
   const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
   // Expo SDK 54 와 맞는 4.x (5.x 는 SDK 55 계열 @expo/config 를 끌고 온다)
   assert.match(pkg.devDependencies["@bacons/apple-targets"], /^\^4\./);
@@ -423,4 +423,14 @@ test("웹 값은 서버 푸시 직후 30초 동안 상태를 바꾸지 못한다
   // 웹에서 온 저장값 뒤의 푸시는 updatedAt 비교 없이 따른다.
   const fromWeb = decideLive(null, parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 + 9999 })!, "web", T0)!;
   assert.equal(decideLive(fromWeb, parseLive({ state: "END", pstore: "A", updatedAt: T0 + 1 })!, "push", T0 + 1)?.state, "END");
+});
+
+test("종료 시각 없는 카드는 받은 지 12시간 뒤 낡고, 안드로이드 카드도 그때 스스로 사라진다", () => {
+  const live = { state: "IN_USE", pstore: "A", receivedAt: T0 } as Parameters<typeof isLiveStale>[0];
+  assert.equal(isLiveStale(live, T0 + 12 * 3600), false);
+  assert.equal(isLiveStale(live, T0 + 12 * 3600 + 1), true);
+  // 받은 때·갱신 시각이 모두 없으면 지금처럼 그대로 둔다
+  assert.equal(isLiveStale({ state: "IN_USE", pstore: "A" } as Parameters<typeof isLiveStale>[0], T0 + 99999), false);
+  const n = buildLiveCardNotification(live, (T0 + 3600) * 1000);
+  assert.equal(n?.android?.timeoutAfter, 11 * 3600 * 1000);
 });

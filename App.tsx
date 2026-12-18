@@ -808,7 +808,8 @@ export default function App() {
           key={webViewSession.key}
           ref={webviewRef}
           source={{ uri: webViewSession.uri }}
-          style={{ flex: 1, backgroundColor: "#0E50C3" }}
+          // 배경색 없는 페이지(짧은 화면·PG 결제창)가 파랗게 보이지 않게 흰색. 파랑은 시작 가림막·바깥 View 에만.
+          style={{ flex: 1, backgroundColor: "#ffffff" }}
           javaScriptEnabled={true}
           domStorageEnabled={true}
           originWhitelist={["*"]}
