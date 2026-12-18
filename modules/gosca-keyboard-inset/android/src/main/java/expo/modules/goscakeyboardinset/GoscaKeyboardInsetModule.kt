@@ -38,7 +38,11 @@ class GoscaKeyboardInsetModule : Module() {
   private fun attach() {
     if (!observing) return
     val view = appContext.currentActivity?.window?.decorView ?: return
-    if (rootView === view && layoutListener != null) return
+    if (rootView === view && layoutListener != null) {
+      // 같은 화면으로 돌아와도 그사이 키보드가 닫혔을 수 있다 → 배치가 안 일어나도 지금 값을 한 번 읽는다.
+      report(view)
+      return
+    }
     detach()
     val listener = ViewTreeObserver.OnGlobalLayoutListener { report(view) }
     view.viewTreeObserver.addOnGlobalLayoutListener(listener)
