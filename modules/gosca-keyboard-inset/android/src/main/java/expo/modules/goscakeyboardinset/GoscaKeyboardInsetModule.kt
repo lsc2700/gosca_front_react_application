@@ -1,5 +1,7 @@
 package expo.modules.goscakeyboardinset
 
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.ViewTreeObserver
 import androidx.core.view.ViewCompat
@@ -15,6 +17,9 @@ import kotlin.math.roundToInt
  * 화면 배치가 바뀔 때마다 IME 인셋에서 시스템 바를 뺀 값을 읽어, 바뀌었을 때만 보낸다.
  */
 class GoscaKeyboardInsetModule : Module() {
+  // 아래 상태는 모두 메인 스레드에서만 읽고 바꾼다(main.post 로 순서대로 처리 → start/stop 경쟁 없음).
+  private val main = Handler(Looper.getMainLooper())
+  private var observing = false
   private var rootView: View? = null
   private var layoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
   private var lastHeight = -1
@@ -23,33 +28,34 @@ class GoscaKeyboardInsetModule : Module() {
     Name("GoscaKeyboardInset")
     Events("onKeyboardInset")
 
-    OnStartObserving { start() }
-    OnStopObserving { stop() }
-    OnDestroy { stop() }
+    OnStartObserving { main.post { observing = true; attach() } }
+    OnStopObserving { main.post { observing = false; detach() } }
+    OnDestroy { main.post { observing = false; detach() } }
+    // 구독할 때 activity 가 아직 없었거나(알림으로 열 때) activity 가 새로 만들어졌으면 여기서 다시 붙는다.
+    OnActivityEntersForeground { main.post { attach() } }
   }
 
-  private fun start() {
-    val activity = appContext.currentActivity ?: return
-    activity.runOnUiThread {
-      if (layoutListener != null) return@runOnUiThread
-      val view = activity.window.decorView
-      val listener = ViewTreeObserver.OnGlobalLayoutListener { report(view) }
-      view.viewTreeObserver.addOnGlobalLayoutListener(listener)
-      rootView = view
-      layoutListener = listener
-      lastHeight = -1
-      report(view)
-    }
+  private fun attach() {
+    if (!observing) return
+    val view = appContext.currentActivity?.window?.decorView ?: return
+    if (rootView === view && layoutListener != null) return
+    detach()
+    val listener = ViewTreeObserver.OnGlobalLayoutListener { report(view) }
+    view.viewTreeObserver.addOnGlobalLayoutListener(listener)
+    rootView = view
+    layoutListener = listener
+    lastHeight = -1
+    report(view)
   }
 
-  private fun stop() {
-    val view = rootView ?: return
-    val listener = layoutListener ?: return
-    view.post {
-      if (view.viewTreeObserver.isAlive) view.viewTreeObserver.removeOnGlobalLayoutListener(listener)
-    }
+  private fun detach() {
+    val view = rootView
+    val listener = layoutListener
     rootView = null
     layoutListener = null
+    if (view != null && listener != null && view.viewTreeObserver.isAlive) {
+      view.viewTreeObserver.removeOnGlobalLayoutListener(listener)
+    }
   }
 
   private fun report(view: View) {
