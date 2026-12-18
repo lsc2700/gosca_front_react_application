@@ -100,6 +100,10 @@ export function parseLive(raw: unknown): Live | null {
 
 /** 늦게 도착한 옛 값으로 덮지 않는다. updatedAt 이 없으면 새 값으로 본다. */
 export function shouldApplyLive(prev: Live | null, next: Live): boolean {
+  // 다른 지점의 「끝」은 지금 카드를 닫지 않는다(웹은 보고 있는 지점 기준으로 END 를 보낸다).
+  if (next.state === "END" && prev && prev.state !== "END" && prev.pstore && next.pstore && prev.pstore !== next.pstore) {
+    return false;
+  }
   if (!prev?.updatedAt || !next.updatedAt) return true;
   return next.updatedAt >= prev.updatedAt;
 }

@@ -154,6 +154,14 @@ test("늦게 온 옛 값은 덮지 않는다", () => {
   assert.equal(shouldApplyLive(null, prev), true);
 });
 
+test("다른 지점의 끝은 지금 카드를 닫지 않는다", () => {
+  const prev = parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 })!;
+  assert.equal(shouldApplyLive(prev, parseLive({ state: "END", pstore: "B", updatedAt: T0 + 5 })!), false);
+  assert.equal(shouldApplyLive(prev, parseLive({ state: "END", pstore: "A", updatedAt: T0 + 5 })!), true);
+  assert.equal(shouldApplyLive(prev, parseLive({ state: "END", updatedAt: T0 + 5 })!), true);
+  assert.equal(shouldApplyLive(prev, parseLive({ state: "IN_USE", pstore: "B", updatedAt: T0 + 5 })!), true);
+});
+
 test("다음 다시 그릴 시각: 30%·10% 지점, 끝", () => {
   const live = parseLive({ state: "IN_USE", startAt: T0, endAt: T0 + 1000 })!;
   assert.equal(nextStageAt(live, T0), T0 + 700);
