@@ -48,6 +48,7 @@ import {
 } from "./utils/liveSync";
 import { liveWebPath, parseLiveDeepLink } from "./utils/liveActivityState";
 import * as LiveActivity from "./modules/gosca-live-activity";
+import { buildLiveTokenScript, LiveTokenRelay } from "./utils/liveTokenRelay";
 import {
   buildInjectAdMobResultScript,
   buildInjectNotificationPermissionResultScript,
@@ -165,29 +166,27 @@ export default function App() {
   const openFromPush = useCallback((data: PushData | null) => {
     pushOpenQueueRef.current?.push(data);
   }, []);
-  /** 아이폰 라이브 액티비티 토큰. 웹이 받아 fcm-service 에 올린다(약속 8-3, 8-4). */
-  const liveActivityTokensRef = useRef<
-    Partial<Record<"START" | "ACTIVITY", string>>
-  >({});
-  const webLoadedRef = useRef(false);
-  const injectLiveActivityTokens = useCallback(() => {
-    if (!webLoadedRef.current) return;
-    for (const [kind, token] of Object.entries(liveActivityTokensRef.current)) {
-      if (!token) continue;
-      const detail = JSON.stringify(JSON.stringify({ kind, token }));
-      webviewRef.current?.injectJavaScript(
-        `(function(){try{window.dispatchEvent(new CustomEvent('goscaLiveActivityToken',{detail:JSON.parse(${detail})}));}catch(e){}})();true;`,
-      );
-    }
+  /**
+   * 웹 goscaLiveActivityToken: 아이폰 라이브 액티비티 토큰(START/ACTIVITY, 약속 8-3)과
+   * 이 기기 FCM 토큰(DEVICE, 조용한 갱신을 새 앱 기기에만 보내기 위함).
+   */
+  const liveTokenRelayRef = useRef<LiveTokenRelay | null>(null);
+  if (!liveTokenRelayRef.current) {
+    liveTokenRelayRef.current = new LiveTokenRelay((detail) => {
+      webviewRef.current?.injectJavaScript(buildLiveTokenScript(detail));
+    });
+  }
+  const setDevicePushToken = useCallback((token: string | null) => {
+    if (!token) return;
+    devicePushTokenRef.current = token;
+    liveTokenRelayRef.current?.setToken("DEVICE", token);
   }, []);
   useEffect(() => {
     return LiveActivity.addTokenListener((event) => {
       if (!event?.token) return;
-      if (liveActivityTokensRef.current[event.kind] === event.token) return;
-      liveActivityTokensRef.current[event.kind] = event.token;
-      injectLiveActivityTokens();
+      liveTokenRelayRef.current?.setToken(event.kind, event.token);
     });
-  }, [injectLiveActivityTokens]);
+  }, []);
   // 안드로이드 이용 현황 카드: 앱이 앞에 있을 때 1분마다 게이지를 다시 그린다.
   useEffect(() => {
     let stop = AppState.currentState === "active" ? startLiveCardTicker() : () => {};
@@ -458,7 +457,7 @@ export default function App() {
         await setupAppNotifications();
         const token = await fetchDevicePushToken();
         if (token) {
-          devicePushTokenRef.current = token;
+          setDevicePushToken(token);
           injectNativeFcmIntoWebView(webviewRef.current, token);
         }
       } catch {
@@ -469,7 +468,7 @@ export default function App() {
 
     tokenRefreshUnsub = messaging().onTokenRefresh((next) => {
       if (typeof next === "string" && next.length > 0) {
-        devicePushTokenRef.current = next;
+        setDevicePushToken(next);
         injectNativeFcmIntoWebView(webviewRef.current, next);
       }
     });
@@ -529,7 +528,7 @@ export default function App() {
       appStateSub?.remove();
       pushListenerUnsub();
     };
-  }, [openFromPush]);
+  }, [openFromPush, setDevicePushToken]);
 
   const close = () => {
     Alert.alert("종료하시겠어요?", "확인을 누르면 종료합니다.", [
@@ -840,7 +839,7 @@ export default function App() {
               if (parsed.type === "GOSCA_WEB_READY") {
                 // 웹이 이벤트를 받을 준비가 됐다(약속 8-4). 그 전에 보낸 것을 다시 보낸다.
                 pushOpenQueueRef.current?.webReady();
-                injectLiveActivityTokens();
+                liveTokenRelayRef.current?.webReady();
                 return;
               }
               if (parsed.type === "GOSCA_LIVE_SYNC") {
@@ -975,7 +974,7 @@ export default function App() {
                   try {
                     const t = await fetchDevicePushToken();
                     if (t) {
-                      devicePushTokenRef.current = t;
+                      setDevicePushToken(t);
                       injectNativeFcmIntoWebView(webviewRef.current, t);
                     }
                   } catch {
@@ -1005,7 +1004,7 @@ export default function App() {
             }
           }}
           onLoadStart={() => {
-            webLoadedRef.current = false;
+            liveTokenRelayRef.current?.webUnloaded();
             pushOpenQueueRef.current?.webUnloaded();
             loadFailedRef.current = false;
             if (!pageShownRef.current) setBootSplash(true);
@@ -1076,9 +1075,8 @@ export default function App() {
               webviewRef.current,
               devicePushTokenRef.current,
             );
-            webLoadedRef.current = true;
             pushOpenQueueRef.current?.webLoaded();
-            injectLiveActivityTokens();
+            liveTokenRelayRef.current?.webLoaded();
           }}
         />
         {/* adMobReady 시점에 preload, 완료 화면 메시지로 visible만 켠다 */}

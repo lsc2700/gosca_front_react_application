@@ -1,0 +1,61 @@
+/**
+ * 웹 `goscaLiveActivityToken` 이벤트로 넘기는 토큰 (약속 8-4).
+ * - START / ACTIVITY: 아이폰 라이브 액티비티 토큰. 웹 로드 뒤, GOSCA_WEB_READY 때 보낸다(웹이 중복을 거름).
+ * - DEVICE: 이 기기의 FCM 등록 토큰. 서버가 조용한 갱신(silent=1)을 새 앱 기기에만 보내려고 쓴다.
+ *   웹이 준비(GOSCA_WEB_READY)된 뒤에만, 같은 토큰은 앱 실행당 한 번만 보낸다. 토큰이 바뀌면 새 토큰을 한 번.
+ *
+ * 이 파일은 React Native 를 쓰지 않는다(node:test 로 시험).
+ */
+export type LiveTokenKind = "START" | "ACTIVITY" | "DEVICE";
+export type LiveTokenDetail = { kind: LiveTokenKind; token: string };
+
+export class LiveTokenRelay {
+  private readonly send: (detail: LiveTokenDetail) => void;
+  private tokens: Partial<Record<LiveTokenKind, string>> = {};
+  private sentDevice = new Set<string>();
+  private loaded = false;
+  private ready = false;
+
+  constructor(send: (detail: LiveTokenDetail) => void) {
+    this.send = send;
+  }
+
+  setToken(kind: LiveTokenKind, token: string | null | undefined): void {
+    if (!token || this.tokens[kind] === token) return;
+    this.tokens[kind] = token;
+    this.flush();
+  }
+
+  webUnloaded(): void {
+    this.loaded = false;
+    this.ready = false;
+  }
+
+  webLoaded(): void {
+    this.loaded = true;
+    this.flush();
+  }
+
+  webReady(): void {
+    this.loaded = true;
+    this.ready = true;
+    this.flush();
+  }
+
+  private flush(): void {
+    for (const kind of ["START", "ACTIVITY"] as const) {
+      const token = this.tokens[kind];
+      if (token && this.loaded) this.send({ kind, token });
+    }
+    const device = this.tokens.DEVICE;
+    if (device && this.ready && !this.sentDevice.has(device)) {
+      this.sentDevice.add(device);
+      this.send({ kind: "DEVICE", token: device });
+    }
+  }
+}
+
+export function buildLiveTokenScript(detail: LiveTokenDetail): string {
+  const encoded = JSON.stringify(JSON.stringify(detail));
+  return `(function(){try{window.dispatchEvent(new CustomEvent('goscaLiveActivityToken',{detail:JSON.parse(${encoded})}));}catch(e){}})();true;`;
+}
