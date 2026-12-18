@@ -22,9 +22,14 @@ if (
 const withIosNfc = require("./plugins/withIosNfc");
 const withLiveActivity = require("./plugins/withLiveActivity");
 
-/** 아이폰 라이브 액티비티 위젯 확장(targets/live-activity). 세 변형 모두 같은 설정을 쓴다. */
+/**
+ * 아이폰 라이브 액티비티 위젯 확장(targets/live-activity). 세 변형 모두 같은 설정을 쓴다.
+ * 확장 App ID·프로필이 아직 없어(애플 약관 동의 대기) 켜면 아이폰 서명이 실패한다.
+ * 그래서 GOSCA_LIVE_ACTIVITY=1 로 빌드할 때만 붙인다(2026-12-19). 끄면 NFC 등 나머지는 그대로 빌드된다.
+ */
 const APPLE_TEAM_ID = "5D59MAHH43";
-if (config.expo) {
+const liveActivityOn = process.env.GOSCA_LIVE_ACTIVITY === "1";
+if (config.expo && liveActivityOn) {
   config.expo.plugins = [...(config.expo.plugins || []), "@bacons/apple-targets"];
   if (config.expo.ios && !config.expo.ios.appleTeamId) {
     config.expo.ios.appleTeamId = APPLE_TEAM_ID;
@@ -36,4 +41,6 @@ if (webUrl && config.expo && config.expo.extra) {
   config.expo.extra.webUrl = webUrl;
 }
 
-module.exports = withLiveActivity(withIosNfc(config));
+/** NFC 입실 권한은 NFC 를 쓰는 고스카 앱만(다른 두 앱 프로필에는 NFC 기능이 없다). */
+const withNfc = variant === "gosca" ? withIosNfc(config) : config;
+module.exports = liveActivityOn ? withLiveActivity(withNfc) : withNfc;

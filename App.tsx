@@ -86,6 +86,7 @@ import {
 } from "./utils/recoverDeadWebView";
 import Constants from "expo-constants";
 import { handleNfcWebMessage } from "./utils/nfcTagToken";
+import { pickReloadBase } from "./utils/reloadBase";
 import { ensureNfcEnabled, injectNfcToWeb, prepareNfcScan, prepareNfcWrite, releaseNfc, subscribeGoscaNfc } from "./utils/goscaNfc";
 
 interface navType {
@@ -166,7 +167,7 @@ export default function App() {
   const keyboardPad = Platform.OS === "android" ? keyboardBottomPadding(keyboardHeight) : 0;
   useEffect(() => {
     return subscribeGoscaNfc((event) => {
-      if (event.action === "scan-unsupported") return;
+      // scan-unsupported·scan-dismissed 도 넘긴다 → 웹이 20초 기다리지 않고 바로 안내한다.
       injectNfcToWeb(webviewRef.current, event);
     });
   }, []);
@@ -248,7 +249,8 @@ export default function App() {
   }));
   const [bootSplash, setBootSplash] = useState(true);
   const reloadFreshWeb = useCallback(() => {
-    const next = withReloadToken(currentUriRef.current || url);
+    // 결제(PG·카드사) 같은 바깥 화면은 다시 열면 결제가 깨진다 → 우리 웹 주소만 그대로, 아니면 시작 주소로.
+    const next = withReloadToken(pickReloadBase(currentUriRef.current, url));
     currentUriRef.current = next;
     pageShownRef.current = false;
     setBootSplash(true);
@@ -383,6 +385,8 @@ export default function App() {
       }
       if (quietReloadsRef.current >= 1) {
         console.warn("[gosca] leave webview up", reason);
+        // 더 다시 띄우지 않으니 가림막도 걷어 지금 웹뷰를 보이게 한다.
+        setBootSplash(false);
         return;
       }
       quietReloadsRef.current += 1;
@@ -848,7 +852,14 @@ export default function App() {
                   release: releaseNfc,
                   scan: () => {
                     if (!prepareNfcScan()) {
-                      Alert.alert("NFC", "아이폰 NFC 모듈을 찾지 못했습니다.");
+                      // 이 빌드에 읽기 모듈이 없다(안드로이드 EAS 빌드 등) → 웹이 기다리지 않게 바로 알린다.
+                      injectNfcToWeb(webviewRef.current, { action: "scan-unsupported" });
+                      Alert.alert(
+                        "NFC",
+                        Platform.OS === "ios"
+                          ? "이 아이폰에서는 스티커 읽기를 열지 못했습니다."
+                          : "이 앱 버전은 스티커 읽기를 지원하지 않습니다. 화면의 QR 로 입실해 주세요.",
+                      );
                     }
                   },
                   write: prepareNfcWrite,
@@ -1024,6 +1035,8 @@ export default function App() {
             }
           }}
           onLoadStart={() => {
+            // 안드로이드 웹뷰는 화면 안 이동(pushState)에도 onLoadStart 를 보내고 onLoadEnd 는 보내지 않아 대기열이 멈춘다.
+            // 회원 웹(webReadyResend, 2026-12-19 운영)이 화면 안 이동 뒤·앱 복귀 때 GOSCA_WEB_READY 를 다시 보내 풀어 준다.
             liveTokenRelayRef.current?.webUnloaded();
             pushOpenQueueRef.current?.webUnloaded();
             loadFailedRef.current = false;
@@ -1034,6 +1047,8 @@ export default function App() {
             if (!hasWebViewPainted(nativeEvent.progress)) return;
             pageShownRef.current = true;
             clearRecoveryTimer();
+            // 화면이 그려졌으면 광고가 로딩 완료를 붙잡아도 가림막을 내린다.
+            setBootSplash(false);
           }}
           onError={(syntheticEvent) => {
             const { nativeEvent } = syntheticEvent;

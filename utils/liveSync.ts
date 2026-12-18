@@ -7,6 +7,7 @@ import notifee, {
 import { Platform } from "react-native";
 import * as LiveActivity from "../modules/gosca-live-activity";
 import { toContentState } from "./liveActivityState";
+import { createSerialQueue } from "./serialQueue";
 import {
   decideLive,
   isLiveStale,
@@ -19,6 +20,9 @@ import {
   type LiveSource,
   type StoredLive,
 } from "./liveCard";
+
+/** 푸시·웹·1분 갱신·예약이 같은 저장값을 읽고 쓰므로 차례대로 돌린다(늦게 끝난 옛 값이 END 를 덮지 않게). */
+const liveSerial = createSerialQueue();
 
 /**
  * 이용 현황 라이브 카드 반영 (기획 5-4, 5-5).
@@ -35,8 +39,10 @@ async function loadStored(): Promise<StoredLive | null> {
     if (!live) return null;
     const meta = JSON.parse(raw) as { source?: unknown; receivedAt?: unknown };
     const stored: StoredLive = { ...live };
-    if (meta.source === "push" || meta.source === "web") stored.source = meta.source;
-    if (typeof meta.receivedAt === "number") stored.receivedAt = meta.receivedAt;
+    if (meta.source === "push" || meta.source === "web")
+      stored.source = meta.source;
+    if (typeof meta.receivedAt === "number")
+      stored.receivedAt = meta.receivedAt;
     return stored;
   } catch {
     return null;
@@ -124,20 +130,22 @@ export async function syncLive(
 ): Promise<void> {
   const live = parseLive(raw);
   if (!live) return;
-  try {
-    const prev = await loadStored();
-    const nowSec = Math.floor(Date.now() / 1000);
-    const next = decideLive(prev, live, opts.source ?? "push", nowSec);
-    if (!next) return;
-    await saveStored(next);
-    if (Platform.OS === "android") {
-      await runAndroid(planAndroidLive(next, Date.now()));
-    } else if (Platform.OS === "ios") {
-      await applyIos(next, opts.fromBackground === true);
+  await liveSerial(async () => {
+    try {
+      const prev = await loadStored();
+      const nowSec = Math.floor(Date.now() / 1000);
+      const next = decideLive(prev, live, opts.source ?? "push", nowSec);
+      if (!next) return;
+      await saveStored(next);
+      if (Platform.OS === "android") {
+        await runAndroid(planAndroidLive(next, Date.now()));
+      } else if (Platform.OS === "ios") {
+        await applyIos(next, opts.fromBackground === true);
+      }
+    } catch (e) {
+      console.warn("[gosca] live sync failed", e);
     }
-  } catch (e) {
-    console.warn("[gosca] live sync failed", e);
-  }
+  });
 }
 
 /** 푸시 data 에 live 가 있으면 반영 */
@@ -153,13 +161,15 @@ export async function syncLiveFromPush(
 /** 안드로이드: 저장된 카드를 지금 시각으로 다시 그린다(앱이 살아 있을 때 1분마다). */
 export async function redrawLiveCard(): Promise<void> {
   if (Platform.OS !== "android") return;
-  try {
-    const live = await loadStored();
-    if (!live) return;
-    await runAndroid(planAndroidLive(live, Date.now()));
-  } catch {
-    /* noop */
-  }
+  await liveSerial(async () => {
+    try {
+      const live = await loadStored();
+      if (!live) return;
+      await runAndroid(planAndroidLive(live, Date.now()));
+    } catch {
+      /* noop */
+    }
+  });
 }
 
 /**
@@ -168,12 +178,14 @@ export async function redrawLiveCard(): Promise<void> {
  */
 export async function scheduleNextLiveStageFromStore(): Promise<void> {
   if (Platform.OS !== "android") return;
-  const live = await loadStored();
-  if (!live || isLiveStale(live, Math.floor(Date.now() / 1000))) return;
-  await runAndroid([
-    { kind: "cancelTrigger" },
-    ...planNextStage(live, Date.now()),
-  ]);
+  await liveSerial(async () => {
+    const live = await loadStored();
+    if (!live || isLiveStale(live, Math.floor(Date.now() / 1000))) return;
+    await runAndroid([
+      { kind: "cancelTrigger" },
+      ...planNextStage(live, Date.now()),
+    ]);
+  });
 }
 
 /** 1분마다 다시 그리기. 반환값으로 멈춘다. */

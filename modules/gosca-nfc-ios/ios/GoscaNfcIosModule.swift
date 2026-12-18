@@ -148,8 +148,9 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
     guard let tag = tags.first else { return }
     session.connect(to: tag) { error in
       if error != nil {
-        self.keepReading = true
-        session.invalidate(errorMessage: "스티커를 읽지 못했습니다")
+        // 창을 닫지 않고 다시 대게 한다(닫으면 버튼부터 다시 눌러야 한다).
+        session.alertMessage = "스티커를 읽지 못했습니다. 다시 대 주세요"
+        session.restartPolling()
         return
       }
       tag.readNDEF { message, _ in
@@ -158,8 +159,8 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
             self.deliver(url, session: session)
             return
           }
-          self.keepReading = true
-          session.invalidate(errorMessage: "입실 스티커가 아닙니다")
+          session.alertMessage = "입실 스티커가 아닙니다. 입실 스티커에 대 주세요"
+          session.restartPolling()
         }
       }
     }
@@ -168,10 +169,15 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
   func readerSession(_ session: NFCNDEFReaderSession, didInvalidateWithError error: Error) {
     guard session === self.session else { return }
     if stopped { return }
+    let delivered = readOk
     readOk = false
     keepReading = false
     self.session = nil
     _ = error
+    // 읽지 못하고 닫혔으면(취소·시간 초과·오류) 웹이 20초 기다리지 않게 바로 알린다.
+    if !delivered {
+      onEvent?("scan-dismissed", nil)
+    }
   }
 
   private func deliver(_ url: String, session: NFCNDEFReaderSession) {

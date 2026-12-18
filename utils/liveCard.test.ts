@@ -306,7 +306,8 @@ test("위젯 화면·모듈·설정이 약속대로 묶여 있다", () => {
   assert.ok(plugin.includes("NSSupportsLiveActivities = true"));
   const appConfig = fs.readFileSync("app.config.js", "utf8");
   assert.ok(appConfig.includes('"@bacons/apple-targets"'));
-  assert.ok(appConfig.includes("withLiveActivity(withIosNfc(config))"));
+  assert.ok(appConfig.includes('process.env.GOSCA_LIVE_ACTIVITY === "1"'));
+  assert.ok(appConfig.includes("liveActivityOn ? withLiveActivity(withNfc) : withNfc"));
   const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
   // Expo SDK 54 와 맞는 4.x (5.x 는 SDK 55 계열 @expo/config 를 끌고 온다)
   assert.match(pkg.devDependencies["@bacons/apple-targets"], /^\^4\./);
