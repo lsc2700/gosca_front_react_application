@@ -282,7 +282,8 @@ export async function displayGroupedAndroidNotification(
     title: "고스카",
     body: `${GROUP_KIND_LABEL[groupKind]} ${count}건`,
     // 묶음을 눌러도 마지막 알림 화면으로 가게 마지막 자식 data 를 싣는다.
-    data: pressData,
+    // messageId 는 요약 전용 값으로 바꿔, 자식을 누른 뒤 묶음을 다시 눌러도 이동하게 한다.
+    data: { ...(pressData ?? {}), messageId: `summary:${childId}` },
     android: {
       channelId,
       groupId: groupKey,

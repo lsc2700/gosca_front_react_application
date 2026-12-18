@@ -120,11 +120,24 @@ export class PushOpenQueue {
     return true;
   }
 
-  /** 웹뷰가 새 페이지를 읽기 시작했다(onLoadStart). */
+  /**
+   * 웹뷰가 새 페이지를 읽기 시작했다(onLoadStart).
+   * 준비 신호(GOSCA_WEB_READY)를 못 받은 채 넘어가면 보낸 것이 처리됐는지 모르므로,
+   * 최근(60초 안) 보낸 것을 다시 들고 있다가 새 페이지에 보낸다(중복은 웹이 messageId 로 거름).
+   */
   webUnloaded(): void {
+    const now = this.now();
+    const back = this.acked
+      ? []
+      : this.unacked
+          .filter((item) => now - item.sentAt <= RESEND_WINDOW_MS)
+          .map((item) => item.data);
     this.loaded = false;
     this.acked = false;
     this.unacked = [];
+    if (back.length > 0) {
+      this.waiting = [...back, ...this.waiting].slice(-MAX_HELD);
+    }
   }
 
   /** 웹뷰 로드가 끝났다(onLoadEnd). 들고 있던 것을 보낸다. */
@@ -186,4 +199,40 @@ export function buildPushOpenScript(data: PushData, legacyScript = ""): string {
 /** 서버 약속 8-1: silent="1" 이면 보이는 알림을 만들지 않는다. */
 export function isSilentPush(data?: Record<string, unknown> | null): boolean {
   return String(data?.silent ?? "") === "1";
+}
+
+/** 백그라운드에서 저장한 누름은 이 시간이 지나면 버린다(오래된 누름으로 화면이 갑자기 바뀌지 않게). */
+export const PENDING_MAX_AGE_MS = 2 * 60_000;
+
+export type PendingPushOpen = { data: PushData; at: number };
+
+/** 저장된 누름 목록에서 2분 안의 것만 고른다. 시각 없는 옛 형식은 버린다. */
+export function freshPendingPushOpens(
+  raw: string | null | undefined,
+  now: number,
+): PendingPushOpen[] {
+  if (!raw) return [];
+  try {
+    const list = JSON.parse(raw) as unknown;
+    if (!Array.isArray(list)) return [];
+    return list.filter(
+      (item): item is PendingPushOpen =>
+        !!item &&
+        typeof item === "object" &&
+        typeof (item as PendingPushOpen).at === "number" &&
+        !!(item as PendingPushOpen).data &&
+        typeof (item as PendingPushOpen).data === "object" &&
+        now - (item as PendingPushOpen).at >= 0 &&
+        now - (item as PendingPushOpen).at <= PENDING_MAX_AGE_MS,
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** expo-notifications 응답의 trigger 가 원격 푸시인지(type "push"). 로컬 알림은 false. */
+export function isRemotePushTrigger(
+  trigger: { type?: string } | null | undefined,
+): boolean {
+  return !!trigger && trigger.type === "push";
 }

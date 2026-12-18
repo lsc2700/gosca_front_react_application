@@ -11,20 +11,26 @@ function make() {
   return { relay: new LiveTokenRelay((d) => sent.push(d)), sent };
 }
 
-test("DEVICE(FCM) 토큰은 웹 준비 뒤에만, 앱 실행당 한 번 보낸다", () => {
+test("DEVICE(FCM) 토큰은 웹 준비 뒤에만, 페이지 로드마다 한 번 보낸다", () => {
   const { relay, sent } = make();
   relay.setToken("DEVICE", "fcm-1");
   relay.webLoaded();
   assert.deepEqual(sent, []);
   relay.webReady();
   assert.deepEqual(sent, [{ kind: "DEVICE", token: "fcm-1" }]);
+  // 같은 페이지에서는 READY 가 또 와도·같은 토큰을 또 받아도 다시 안 보낸다.
   relay.webReady();
   relay.setToken("DEVICE", "fcm-1");
-  // 페이지를 다시 읽어도 같은 토큰은 다시 안 보낸다.
+  assert.equal(sent.length, 1);
+  // 새 페이지를 읽으면 그 페이지가 준비될 때 한 번 더 보낸다.
   relay.webUnloaded();
   relay.webLoaded();
-  relay.webReady();
   assert.equal(sent.length, 1);
+  relay.webReady();
+  assert.deepEqual(sent, [
+    { kind: "DEVICE", token: "fcm-1" },
+    { kind: "DEVICE", token: "fcm-1" },
+  ]);
 });
 
 test("FCM 토큰이 바뀌면 새 토큰을 한 번 보낸다", () => {

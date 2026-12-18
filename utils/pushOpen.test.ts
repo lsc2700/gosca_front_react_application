@@ -3,6 +3,9 @@ import test from "node:test";
 import {
   buildPushOpenScript,
   CONTENT_DEDUPE_MS,
+  freshPendingPushOpens,
+  isRemotePushTrigger,
+  PENDING_MAX_AGE_MS,
   isSilentPush,
   normalizePushData,
   PushOpenQueue,
@@ -104,6 +107,29 @@ test("오래전에 보낸 것은 준비 신호가 늦게 와도 다시 안 보�
   assert.equal(sent.length, 1);
 });
 
+test("준비 신호 없이 페이지가 바뀌면 보낸 것을 새 페이지에 다시 보낸다", () => {
+  const { queue, sent, tick } = makeQueue();
+  queue.webLoaded();
+  queue.push({ type: "A", messageId: "1" });
+  assert.equal(sent.length, 1);
+  queue.webUnloaded();
+  assert.equal(queue.waitingCount, 1);
+  queue.webLoaded();
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], { type: "A", messageId: "1" });
+  // 준비 신호를 받은 페이지에서 보낸 것은 되돌리지 않는다.
+  queue.webReady();
+  queue.push({ type: "B", messageId: "2" });
+  queue.webUnloaded();
+  assert.equal(queue.waitingCount, 0);
+  // 60초 지난 것은 되돌리지 않는다.
+  queue.webLoaded();
+  queue.push({ type: "C", messageId: "3" });
+  tick(RESEND_WINDOW_MS + 1);
+  queue.webUnloaded();
+  assert.equal(queue.waitingCount, 0);
+});
+
 test("새 페이지를 읽기 시작하면 다시 들고 있는다", () => {
   const { queue, sent } = makeQueue();
   queue.webLoaded();
@@ -143,4 +169,27 @@ test("silent=1 은 보이는 알림을 만들지 않는 갱신이다", () => {
   assert.equal(isSilentPush({ silent: "1" }), true);
   assert.equal(isSilentPush({ silent: "0" }), false);
   assert.equal(isSilentPush(undefined), false);
+});
+
+test("백그라운드에서 저장한 누름은 2분 안의 것만 꺼낸다", () => {
+  const now = 10_000_000;
+  const raw = JSON.stringify([
+    { data: { type: "A" }, at: now - PENDING_MAX_AGE_MS - 1 },
+    { data: { type: "B" }, at: now - 1000 },
+    { type: "옛 형식" },
+    { data: { type: "C" }, at: now + 5000 },
+  ]);
+  assert.deepEqual(
+    freshPendingPushOpens(raw, now).map((x) => x.data.type),
+    ["B"],
+  );
+  assert.deepEqual(freshPendingPushOpens("깨진 값", now), []);
+  assert.deepEqual(freshPendingPushOpens(null, now), []);
+});
+
+test("아이폰 expo-notifications 누름은 원격 푸시 trigger 만 받는다", () => {
+  assert.equal(isRemotePushTrigger({ type: "push" }), true);
+  assert.equal(isRemotePushTrigger(null), false);
+  assert.equal(isRemotePushTrigger({ type: "timeInterval" }), false);
+  assert.equal(isRemotePushTrigger({}), false);
 });

@@ -844,7 +844,7 @@ export default function App() {
               }
               if (parsed.type === "GOSCA_LIVE_SYNC") {
                 // 웹이 이용 현황(/api/user/pass)으로 맞춘 카드 값(약속 8-4)
-                void syncLive((parsed as { live?: unknown }).live);
+                void syncLive((parsed as { live?: unknown }).live, { source: "web" });
                 return;
               }
               if (parsed.type === "GOSCA_HARD_RELOAD") {

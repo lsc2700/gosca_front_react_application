@@ -8,14 +8,16 @@ import { Platform } from "react-native";
 import * as LiveActivity from "../modules/gosca-live-activity";
 import { toContentState } from "./liveActivityState";
 import {
-  buildLiveCardNotification,
+  decideLive,
   isLiveStale,
   LIVE_CARD_ID,
   LIVE_CHANNEL_ID,
-  nextStageAt,
   parseLive,
-  shouldApplyLive,
-  type Live,
+  planAndroidLive,
+  planNextStage,
+  type AndroidLiveAction,
+  type LiveSource,
+  type StoredLive,
 } from "./liveCard";
 
 /**
@@ -25,21 +27,26 @@ import {
  */
 const STORE_KEY = "gosca_live_card_v1";
 
-async function loadStored(): Promise<Live | null> {
+async function loadStored(): Promise<StoredLive | null> {
   try {
-    return parseLive(await AsyncStorage.getItem(STORE_KEY));
+    const raw = await AsyncStorage.getItem(STORE_KEY);
+    if (!raw) return null;
+    const live = parseLive(raw);
+    if (!live) return null;
+    const meta = JSON.parse(raw) as { source?: unknown; receivedAt?: unknown };
+    const stored: StoredLive = { ...live };
+    if (meta.source === "push" || meta.source === "web") stored.source = meta.source;
+    if (typeof meta.receivedAt === "number") stored.receivedAt = meta.receivedAt;
+    return stored;
   } catch {
     return null;
   }
 }
 
-async function saveStored(live: Live | null): Promise<void> {
+/** END 도 지우지 않고 남긴다(늦게 온 옛 값이 카드를 되살리지 못하게). */
+async function saveStored(live: StoredLive): Promise<void> {
   try {
-    if (live && live.state !== "END") {
-      await AsyncStorage.setItem(STORE_KEY, JSON.stringify(live));
-    } else {
-      await AsyncStorage.removeItem(STORE_KEY);
-    }
+    await AsyncStorage.setItem(STORE_KEY, JSON.stringify(live));
   } catch {
     /* 저장 실패는 다음 동기화에서 맞춘다 */
   }
@@ -58,50 +65,45 @@ async function ensureLiveChannel(): Promise<void> {
 }
 
 /**
- * 다음 단계(색이 바뀌는 시각, 마감)에 카드를 다시 그리는 예약.
- * 정확한 알람 권한(SCHEDULE_EXACT_ALARM)은 받지 않는다 → WorkManager 예약이라 몇 분 늦을 수 있다.
+ * planAndroidLive 의 할 일을 실행한다.
+ * 다음 단계 예약은 정확한 알람 권한(SCHEDULE_EXACT_ALARM)을 받지 않는다 → WorkManager 예약이라 몇 분 늦을 수 있다.
  * 시계·글자는 기기가 직접 세므로 늦어도 게이지 색만 조금 늦게 바뀐다.
  */
-async function scheduleNextStage(live: Live, nowMs: number): Promise<void> {
-  const at = nextStageAt(live, Math.floor(nowMs / 1000));
-  if (!at) return;
-  const fireMs = at * 1000 + 1000;
-  const notification = buildLiveCardNotification(live, fireMs);
-  if (!notification) return;
-  try {
-    await notifee.createTriggerNotification(notification, {
-      type: TriggerType.TIMESTAMP,
-      timestamp: fireMs,
-    });
-  } catch {
-    /* 예약 실패해도 앱을 열 때·1분 갱신 때 다시 그린다 */
+async function runAndroid(actions: AndroidLiveAction[]): Promise<void> {
+  for (const action of actions) {
+    try {
+      if (action.kind === "cancelTrigger") {
+        await notifee.cancelTriggerNotification(LIVE_CARD_ID);
+      } else if (action.kind === "cancel") {
+        await notifee.cancelNotification(LIVE_CARD_ID);
+      } else if (action.kind === "display") {
+        await ensureLiveChannel();
+        await notifee.displayNotification(action.notification);
+      } else {
+        await notifee.createTriggerNotification(action.notification, {
+          type: TriggerType.TIMESTAMP,
+          timestamp: action.at,
+        });
+      }
+    } catch {
+      /* 하나가 실패해도 나머지는 한다. 앱을 열 때·1분 갱신 때 다시 맞춘다 */
+    }
   }
 }
 
-async function drawAndroid(live: Live | null, nowMs = Date.now()): Promise<void> {
-  if (!live || isLiveStale(live, Math.floor(nowMs / 1000))) {
-    await notifee.cancelNotification(LIVE_CARD_ID);
-    return;
-  }
-  const notification = buildLiveCardNotification(live, nowMs);
-  if (!notification) {
-    await notifee.cancelNotification(LIVE_CARD_ID);
-    return;
-  }
-  await ensureLiveChannel();
-  await notifee.displayNotification(notification);
-  await scheduleNextStage(live, nowMs);
-}
-
-async function applyIos(live: Live, fromBackground: boolean): Promise<void> {
+async function applyIos(
+  live: StoredLive,
+  fromBackground: boolean,
+): Promise<void> {
   const nowSec = Math.floor(Date.now() / 1000);
+  // 다른 지점·key 의 END 는 decideLive 에서 이미 걸렀다. 닫을 때는 그 지점 카드만 닫는다.
   if (isLiveStale(live, nowSec)) {
-    await LiveActivity.end();
+    await LiveActivity.end(live.pstore);
     return;
   }
   const state = toContentState(live, nowSec);
   if (!state) {
-    await LiveActivity.end();
+    await LiveActivity.end(live.pstore);
     return;
   }
   // 백그라운드에서는 새로 시작할 수 없다(서버 push-to-start 가 맡음). 있는 카드만 갱신한다.
@@ -112,21 +114,26 @@ async function applyIos(live: Live, fromBackground: boolean): Promise<void> {
   await LiveActivity.start(live.pstore, state);
 }
 
-/** live 값 하나를 반영한다. 늦게 온 옛 값은 무시한다. */
+/**
+ * live 값 하나를 반영한다. 반영 여부·우선순위는 decideLive(liveCard.ts) 주석 참고.
+ * source: 서버 푸시 "push", 웹 GOSCA_LIVE_SYNC "web".
+ */
 export async function syncLive(
   raw: unknown,
-  opts: { fromBackground?: boolean } = {},
+  opts: { fromBackground?: boolean; source?: LiveSource } = {},
 ): Promise<void> {
   const live = parseLive(raw);
   if (!live) return;
   try {
     const prev = await loadStored();
-    if (!shouldApplyLive(prev, live)) return;
-    await saveStored(live);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const next = decideLive(prev, live, opts.source ?? "push", nowSec);
+    if (!next) return;
+    await saveStored(next);
     if (Platform.OS === "android") {
-      await drawAndroid(live.state === "END" ? null : live);
+      await runAndroid(planAndroidLive(next, Date.now()));
     } else if (Platform.OS === "ios") {
-      await applyIos(live, opts.fromBackground === true);
+      await applyIos(next, opts.fromBackground === true);
     }
   } catch (e) {
     console.warn("[gosca] live sync failed", e);
@@ -140,7 +147,7 @@ export async function syncLiveFromPush(
 ): Promise<void> {
   const raw = data?.live;
   if (raw == null || raw === "") return;
-  await syncLive(raw, opts);
+  await syncLive(raw, { ...opts, source: "push" });
 }
 
 /** 안드로이드: 저장된 카드를 지금 시각으로 다시 그린다(앱이 살아 있을 때 1분마다). */
@@ -149,10 +156,7 @@ export async function redrawLiveCard(): Promise<void> {
   try {
     const live = await loadStored();
     if (!live) return;
-    if (isLiveStale(live, Math.floor(Date.now() / 1000))) {
-      await saveStored(null);
-    }
-    await drawAndroid(live);
+    await runAndroid(planAndroidLive(live, Date.now()));
   } catch {
     /* noop */
   }
@@ -165,8 +169,11 @@ export async function redrawLiveCard(): Promise<void> {
 export async function scheduleNextLiveStageFromStore(): Promise<void> {
   if (Platform.OS !== "android") return;
   const live = await loadStored();
-  if (!live) return;
-  await scheduleNextStage(live, Date.now());
+  if (!live || isLiveStale(live, Math.floor(Date.now() / 1000))) return;
+  await runAndroid([
+    { kind: "cancelTrigger" },
+    ...planNextStage(live, Date.now()),
+  ]);
 }
 
 /** 1분마다 다시 그리기. 반환값으로 멈춘다. */

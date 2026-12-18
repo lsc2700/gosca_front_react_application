@@ -12,7 +12,7 @@ type NativeLiveActivity = {
   isSupported: () => boolean;
   start: (pstore: string, state: GoscaUseContentState) => Promise<void>;
   update: (state: GoscaUseContentState) => Promise<void>;
-  end: () => Promise<void>;
+  end: (pstore: string | null) => Promise<void>;
   addListener: (
     event: "onPushToStartToken" | "onActivityToken",
     listener: (event: LiveActivityTokenEvent) => void,
@@ -44,8 +44,9 @@ export async function update(state: GoscaUseContentState): Promise<void> {
   await native()?.update(state);
 }
 
-export async function end(): Promise<void> {
-  await native()?.end();
+/** pstore 를 주면 그 지점 카드만, 없으면 모든 카드를 닫는다. */
+export async function end(pstore?: string): Promise<void> {
+  await native()?.end(pstore ?? null);
 }
 
 /** push-to-start 토큰(iOS 17.2+)·액티비티 토큰을 받는다. 안드로이드는 아무것도 안 한다. */

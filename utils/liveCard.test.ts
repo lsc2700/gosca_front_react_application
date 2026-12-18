@@ -14,6 +14,10 @@ import {
   parseLive,
   remainingRatio,
   shouldApplyLive,
+  decideLive,
+  planAndroidLive,
+  WEB_AFTER_PUSH_GRACE_SEC,
+  type StoredLive,
 } from "./liveCard.ts";
 import {
   CONTENT_STATE_KEYS,
@@ -79,7 +83,13 @@ test("입실 대기 카드: 10분 게이지, 거꾸로 세는 시계, 누르면 
   assert.ok(n.body?.startsWith("8분 남음"));
   assert.ok(n.body?.includes("자동 퇴실"));
   assert.equal(n.subtitle, "고스카 개발공간");
-  assert.deepEqual(n.data, { type: "LIVE_CARD", pstore: "개발공간" });
+  assert.deepEqual(n.data, {
+    type: "LIVE_CARD",
+    pstore: "개발공간",
+    messageId: `live-${(T0 + 120) * 1000}`,
+  });
+  // END 를 못 받아도 끝난 지 30분 뒤 기기가 지운다.
+  assert.equal(n.android?.timeoutAfter, (600 - 120 + 1800) * 1000);
   const a = n.android!;
   assert.equal(a.channelId, LIVE_CHANNEL_ID);
   assert.equal(a.ongoing, true);
@@ -284,6 +294,11 @@ test("위젯 화면·모듈·설정이 약속대로 묶여 있다", () => {
   assert.ok(moduleSwift.includes("pushTokenUpdates"));
   assert.ok(moduleSwift.includes("#available(iOS 17.2, *)"));
   assert.ok(moduleSwift.includes("#available(iOS 16.2, *)"));
+  // 그 지점 카드만 닫는다. 토큰 감시 상태는 메인 액터에서만.
+  assert.ok(moduleSwift.includes('AsyncFunction("end") { (pstore: String?)'));
+  assert.ok(moduleSwift.includes("pstore == nil || activity.attributes.pstore == pstore"));
+  assert.ok(moduleSwift.includes("@MainActor\n  private func watchActivityToken"));
+  assert.ok(moduleSwift.includes("@MainActor\n  private func startObserving"));
   const podspec = fs.readFileSync("modules/gosca-live-activity/ios/GoscaLiveActivity.podspec", "utf8");
   assert.ok(podspec.includes("s.weak_frameworks = 'ActivityKit'"));
 
@@ -293,7 +308,17 @@ test("위젯 화면·모듈·설정이 약속대로 묶여 있다", () => {
   assert.ok(appConfig.includes('"@bacons/apple-targets"'));
   assert.ok(appConfig.includes("withLiveActivity(withIosNfc(config))"));
   const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-  assert.ok(pkg.devDependencies["@bacons/apple-targets"]);
+  // Expo SDK 54 와 맞는 4.x (5.x 는 SDK 55 계열 @expo/config 를 끌고 온다)
+  assert.match(pkg.devDependencies["@bacons/apple-targets"], /^\^4\./);
+  const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+  assert.equal(lock.packages["node_modules/@expo/image-utils"].version, "0.8.8");
+  for (const name of Object.keys(lock.packages)) {
+    assert.equal(
+      name.startsWith("node_modules/@bacons/apple-targets/node_modules/@expo/"),
+      false,
+      name,
+    );
+  }
   assert.equal(pkg.dependencies["gosca-live-activity"], "file:modules/gosca-live-activity");
 });
 
@@ -311,4 +336,90 @@ test("config plugin 이 메인 앱 Info.plist 에 NSSupportsLiveActivities 를 �
   });
   assert.equal(out.modResults.NSSupportsLiveActivities, true);
   assert.equal(out.modResults.CFBundleName, "x");
+});
+
+test("안드로이드: 그릴 때·닫을 때 언제나 옛 예약을 먼저 지운다", () => {
+  const waiting = parseLive({ state: "WAITING", startAt: T0, endAt: T0 + 600 })!;
+  const w = planAndroidLive(waiting, T0 * 1000);
+  assert.deepEqual(w.map((a) => a.kind), ["cancelTrigger", "display", "schedule"]);
+  // 입실 뒤 종료 시각 없는 이용 중: 옛 대기 예약이 남지 않는다(취소만 있고 새 예약 없음).
+  const inUse = parseLive({ state: "IN_USE", startAt: T0 + 100 })!;
+  const u = planAndroidLive(inUse, (T0 + 100) * 1000);
+  assert.deepEqual(u.map((a) => a.kind), ["cancelTrigger", "display"]);
+  assert.equal(u.find((a) => a.kind === "display")?.kind === "display" && (u[1] as { notification: { android?: { timeoutAfter?: number } } }).notification.android?.timeoutAfter, undefined);
+  // END·오래된 카드·없음: 예약 취소 + 카드 닫기
+  assert.deepEqual(planAndroidLive({ state: "END" }, T0 * 1000).map((a) => a.kind), ["cancelTrigger", "cancel"]);
+  assert.deepEqual(planAndroidLive(null, T0 * 1000).map((a) => a.kind), ["cancelTrigger", "cancel"]);
+  assert.deepEqual(
+    planAndroidLive(waiting, (T0 + 600 + 1801) * 1000).map((a) => a.kind),
+    ["cancelTrigger", "cancel"],
+  );
+  const sched = w[2];
+  assert.equal(sched.kind === "schedule" && sched.at, (T0 + 420) * 1000 + 1000);
+});
+
+test("live 의 key(좌석 pdnum·스터디룸 room:id)를 읽고, 다른 key 의 END 는 무시한다", () => {
+  const prev = parseLive({ state: "IN_USE", pstore: "A", key: 101, updatedAt: T0 })!;
+  assert.equal(prev.key, "101");
+  assert.equal(shouldApplyLive(prev, parseLive({ state: "END", pstore: "A", key: "102", updatedAt: T0 + 5 })!), false);
+  assert.equal(shouldApplyLive(prev, parseLive({ state: "END", pstore: "A", key: "101", updatedAt: T0 + 5 })!), true);
+  assert.equal(shouldApplyLive(prev, parseLive({ state: "END", pstore: "A", updatedAt: T0 + 5 })!), true);
+  // 다른 key 의 새 이용은 최근 것이 카드를 차지한다.
+  assert.equal(shouldApplyLive(prev, parseLive({ state: "IN_USE", pstore: "A", key: "room:7", updatedAt: T0 + 5 })!), true);
+  assert.equal(shouldApplyLive(prev, parseLive({ state: "WAITING", pstore: "A", key: "102", updatedAt: T0 - 5 })!), false);
+});
+
+test("웹 END(activeKeys): 같은 지점·목록에 없는 좌석 카드만 닫는다", () => {
+  const seat = { state: "IN_USE", pstore: "A", key: "101", updatedAt: T0 } as StoredLive;
+  const end = (extra: Record<string, unknown>) =>
+    parseLive({ state: "END", pstore: "A", activeKeys: [], ...extra })!;
+  assert.equal(decideLive(seat, end({}), "web", T0 + 100)?.state, "END");
+  assert.equal(decideLive(seat, end({ activeKeys: ["101"] }), "web", T0 + 100), null);
+  assert.equal(decideLive(seat, end({ pstore: "B" }), "web", T0 + 100), null);
+  const room = { ...seat, key: "room:7" };
+  assert.equal(decideLive(room, end({}), "web", T0 + 100), null);
+  // 저장분이 없으면 END 로 남긴다(아이폰은 그 지점 액티비티만 닫음).
+  const fresh = decideLive(null, end({}), "web", T0 + 100)!;
+  assert.equal(fresh.state, "END");
+  assert.equal(fresh.pstore, "A");
+  assert.equal("activeKeys" in fresh, false);
+  // activeKeys 없는 END(서버 푸시)는 key 가 다르면 무시
+  assert.equal(
+    decideLive(seat, parseLive({ state: "END", pstore: "A", key: "102", updatedAt: T0 + 1 })!, "push", T0 + 1),
+    null,
+  );
+});
+
+test("END 는 지우지 않고 남겨 늦게 온 옛 푸시가 카드를 되살리지 못한다", () => {
+  const live = parseLive({ state: "IN_USE", pstore: "A", key: "1", startAt: T0, updatedAt: T0 })!;
+  const s1 = decideLive(null, live, "push", T0)!;
+  const ended = decideLive(s1, parseLive({ state: "END", pstore: "A", updatedAt: T0 + 60 })!, "push", T0 + 60)!;
+  assert.deepEqual(
+    { state: ended.state, pstore: ended.pstore, key: ended.key, updatedAt: ended.updatedAt },
+    { state: "END", pstore: "A", key: "1", updatedAt: T0 + 60 },
+  );
+  assert.equal(decideLive(ended, live, "push", T0 + 70), null);
+  // 새 이용(더 최근)은 다시 띄운다.
+  const again = parseLive({ state: "WAITING", pstore: "A", key: "2", updatedAt: T0 + 120 })!;
+  assert.equal(decideLive(ended, again, "push", T0 + 120)?.state, "WAITING");
+});
+
+test("웹 값은 서버 푸시 직후 30초 동안 상태를 바꾸지 못한다", () => {
+  const ended = decideLive(
+    null,
+    parseLive({ state: "END", pstore: "A", updatedAt: T0 })!,
+    "push",
+    T0,
+  )!;
+  // 퇴실 직전에 나간 웹 응답(기기 시각 updatedAt 이 커도)이 카드를 되살리지 못한다.
+  const stale = parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 + 999 })!;
+  assert.equal(decideLive(ended, stale, "web", T0 + 10), null);
+  assert.equal(decideLive(ended, stale, "web", T0 + WEB_AFTER_PUSH_GRACE_SEC)?.state, "IN_USE");
+  // 같은 상태의 갱신(연장)은 바로 받는다. 기기 시각과 서버 시각은 비교하지 않는다.
+  const inUse = decideLive(null, parseLive({ state: "IN_USE", pstore: "A", endAt: T0 + 3600, updatedAt: T0 })!, "push", T0)!;
+  const extended = parseLive({ state: "IN_USE", pstore: "A", endAt: T0 + 7200, updatedAt: T0 - 500 })!;
+  assert.equal(decideLive(inUse, extended, "web", T0 + 5)?.endAt, T0 + 7200);
+  // 웹에서 온 저장값 뒤의 푸시는 updatedAt 비교 없이 따른다.
+  const fromWeb = decideLive(null, parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 + 9999 })!, "web", T0)!;
+  assert.equal(decideLive(fromWeb, parseLive({ state: "END", pstore: "A", updatedAt: T0 + 1 })!, "push", T0 + 1)?.state, "END");
 });

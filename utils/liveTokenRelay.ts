@@ -2,7 +2,8 @@
  * 웹 `goscaLiveActivityToken` 이벤트로 넘기는 토큰 (약속 8-4).
  * - START / ACTIVITY: 아이폰 라이브 액티비티 토큰. 웹 로드 뒤, GOSCA_WEB_READY 때 보낸다(웹이 중복을 거름).
  * - DEVICE: 이 기기의 FCM 등록 토큰. 서버가 조용한 갱신(silent=1)을 새 앱 기기에만 보내려고 쓴다.
- *   웹이 준비(GOSCA_WEB_READY)된 뒤에만, 같은 토큰은 앱 실행당 한 번만 보낸다. 토큰이 바뀌면 새 토큰을 한 번.
+ *   웹이 준비(GOSCA_WEB_READY)된 뒤에만, 같은 토큰은 페이지 로드(READY)마다 한 번 보낸다.
+ *   새 페이지(로그인 뒤 다시 읽기 등)는 앞 페이지가 받은 것을 모르므로 다시 보낸다. 토큰이 바뀌면 새 토큰을 한 번.
  *
  * 이 파일은 React Native 를 쓰지 않는다(node:test 로 시험).
  */
@@ -29,6 +30,7 @@ export class LiveTokenRelay {
   webUnloaded(): void {
     this.loaded = false;
     this.ready = false;
+    this.sentDevice.clear();
   }
 
   webLoaded(): void {

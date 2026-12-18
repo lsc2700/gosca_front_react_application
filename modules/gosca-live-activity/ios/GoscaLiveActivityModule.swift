@@ -5,6 +5,7 @@ import Foundation
 /// 이용 현황 라이브 액티비티를 앱에서 시작·갱신·종료하고, 서버 발송용 토큰을 JS 로 넘긴다.
 /// iOS 16.2 미만은 아무것도 하지 않는다(앱 최소 버전 15.1).
 public class GoscaLiveActivityModule: Module {
+  /// 아래 두 값은 메인 액터(@MainActor 함수)에서만 읽고 쓴다.
   private var observeTasks: [Task<Void, Never>] = []
   private var watchedActivityIds = Set<String>()
 
@@ -33,17 +34,21 @@ public class GoscaLiveActivityModule: Module {
       }
     }
 
-    AsyncFunction("end") { () async -> Void in
+    /// pstore 를 주면 그 지점 카드만, nil 이면 모두 닫는다.
+    AsyncFunction("end") { (pstore: String?) async -> Void in
       guard #available(iOS 16.2, *) else { return }
-      await Self.endAll(except: nil)
+      for activity in Activity<GoscaUseAttributes>.activities
+      where pstore == nil || activity.attributes.pstore == pstore {
+        await activity.end(nil, dismissalPolicy: .immediate)
+      }
     }
 
     OnStartObserving {
-      self.startObserving()
+      Task { @MainActor in self.startObserving() }
     }
 
     OnStopObserving {
-      self.stopObserving()
+      Task { @MainActor in self.stopObserving() }
     }
   }
 
@@ -62,7 +67,7 @@ public class GoscaLiveActivityModule: Module {
       content: activityContent,
       pushType: .token
     )
-    watchActivityToken(activity)
+    await watchActivityToken(activity)
   }
 
   @available(iOS 16.2, *)
@@ -85,11 +90,12 @@ public class GoscaLiveActivityModule: Module {
     return Date(timeIntervalSince1970: end + 30 * 60)
   }
 
+  @MainActor
   private func startObserving() {
     guard #available(iOS 16.2, *) else { return }
     stopObserving()
     if #available(iOS 17.2, *) {
-      observeTasks.append(Task { [weak self] in
+      observeTasks.append(Task { @MainActor [weak self] in
         for await data in Activity<GoscaUseAttributes>.pushToStartTokenUpdates {
           self?.sendEvent("onPushToStartToken", ["kind": "START", "token": Self.hex(data)])
         }
@@ -99,13 +105,14 @@ public class GoscaLiveActivityModule: Module {
       watchActivityToken(activity)
     }
     // 서버 push-to-start 로 앱 밖에서 시작된 카드도 토큰을 받는다.
-    observeTasks.append(Task { [weak self] in
+    observeTasks.append(Task { @MainActor [weak self] in
       for await activity in Activity<GoscaUseAttributes>.activityUpdates {
         self?.watchActivityToken(activity)
       }
     })
   }
 
+  @MainActor
   private func stopObserving() {
     observeTasks.forEach { $0.cancel() }
     observeTasks.removeAll()
@@ -113,11 +120,12 @@ public class GoscaLiveActivityModule: Module {
   }
 
   @available(iOS 16.2, *)
+  @MainActor
   private func watchActivityToken(_ activity: Activity<GoscaUseAttributes>) {
     guard !watchedActivityIds.contains(activity.id) else { return }
     watchedActivityIds.insert(activity.id)
     let pstore = activity.attributes.pstore
-    observeTasks.append(Task { [weak self] in
+    observeTasks.append(Task { @MainActor [weak self] in
       for await data in activity.pushTokenUpdates {
         self?.sendEvent("onActivityToken", [
           "kind": "ACTIVITY",

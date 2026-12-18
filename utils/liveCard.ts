@@ -14,6 +14,8 @@ export type Live = {
   v?: number;
   state: LiveState;
   pstore?: string;
+  /** 이용 대상 구분(좌석 = pdnum, 스터디룸 = "room:<id>"). 없을 수 있음 */
+  key?: string;
   storeName?: string;
   seat?: string;
   passName?: string;
@@ -22,6 +24,11 @@ export type Live = {
   /** epoch 초. WAITING=입실 마감, IN_USE=종료. 오늘 안에 안 끝나면 없음 */
   endAt?: number;
   todayStartAt?: number;
+  /**
+   * 웹 END 전용: 그 지점에서 지금 쓰는 이용 key 목록. 있으면 「이 목록에 없는 좌석 카드만 닫아라」는 뜻
+   * (웹은 사용 중 좌석이 없을 때만 이 END 를 보낸다). 서버 푸시 END 에는 없다.
+   */
+  activeKeys?: string[];
   /** 기획 5-2 초안 키. WAITING 에 endAt 이 없으면 이 값을 마감으로 쓴다 */
   checkinDeadlineAt?: number;
   updatedAt?: number;
@@ -78,6 +85,8 @@ export function parseLive(raw: unknown): Live | null {
   if (Number.isFinite(v)) live.v = v;
   const pstore = toText(src.pstore);
   if (pstore) live.pstore = pstore;
+  const key = toText(src.key) ?? (typeof src.key === "number" ? String(src.key) : undefined);
+  if (key) live.key = key;
   const storeName = toText(src.storeName);
   if (storeName) live.storeName = storeName;
   const seat = toText(src.seat);
@@ -90,6 +99,11 @@ export function parseLive(raw: unknown): Live | null {
   if (endAt) live.endAt = endAt;
   const todayStartAt = toSec(src.todayStartAt);
   if (todayStartAt) live.todayStartAt = todayStartAt;
+  if (Array.isArray(src.activeKeys)) {
+    live.activeKeys = src.activeKeys
+      .filter((k) => typeof k === "string" || typeof k === "number")
+      .map((k) => String(k));
+  }
   const deadline = toSec(src.checkinDeadlineAt);
   if (deadline) live.checkinDeadlineAt = deadline;
   if (state === "WAITING" && !live.endAt && deadline) live.endAt = deadline;
@@ -98,14 +112,81 @@ export function parseLive(raw: unknown): Live | null {
   return live;
 }
 
-/** 늦게 도착한 옛 값으로 덮지 않는다. updatedAt 이 없으면 새 값으로 본다. */
-export function shouldApplyLive(prev: Live | null, next: Live): boolean {
-  // 다른 지점의 「끝」은 지금 카드를 닫지 않는다(웹은 보고 있는 지점 기준으로 END 를 보낸다).
-  if (next.state === "END" && prev && prev.state !== "END" && prev.pstore && next.pstore && prev.pstore !== next.pstore) {
-    return false;
+/**
+ * 살아 있는 카드와 다른 대상의 「끝」인지. 다른 지점·다른 key(좌석·스터디룸)의 END 는 지금 카드를 닫지 않는다
+ * (웹은 보고 있는 지점 기준으로 END 를 보내고, 서버는 끝난 그 이용에 대해서만 END 를 보낸다).
+ */
+export function isForeignEnd(prev: Live | null, next: Live): boolean {
+  if (next.state !== "END" || !prev || prev.state === "END") return false;
+  if (next.activeKeys) {
+    // 웹 END: 같은 지점이고, 카드 key 가 지금 쓰는 목록에 없고, 스터디룸 카드가 아닐 때만 닫는다.
+    const key = prev.key ?? "";
+    const closes =
+      prev.pstore === next.pstore &&
+      !next.activeKeys.includes(key) &&
+      !key.startsWith("room:");
+    return !closes;
   }
+  if (prev.pstore && next.pstore && prev.pstore !== next.pstore) return true;
+  return !!prev.key && !!next.key && prev.key !== next.key;
+}
+
+/**
+ * 늦게 도착한 옛 값으로 덮지 않는다. updatedAt 이 없으면 새 값으로 본다.
+ * 다른 key 의 새 IN_USE/WAITING 은 막지 않는다(updatedAt 이 더 최근인 것 = 최근 이용이 카드를 차지).
+ */
+export function shouldApplyLive(prev: Live | null, next: Live): boolean {
+  if (isForeignEnd(prev, next)) return false;
   if (!prev?.updatedAt || !next.updatedAt) return true;
   return next.updatedAt >= prev.updatedAt;
+}
+
+export type LiveSource = "push" | "web";
+/** 저장해 두는 카드 값. END 도 지우지 않고 남겨, 늦게 온 옛 값이 카드를 되살리지 못하게 한다. */
+export type StoredLive = Live & { source?: LiveSource; receivedAt?: number };
+
+/** 서버 푸시를 받은 뒤 이 시간 안의 웹 값은 상태를 바꾸지 못한다(초). */
+export const WEB_AFTER_PUSH_GRACE_SEC = 30;
+
+/**
+ * 들어온 live 를 반영할지 정하고, 저장할 값을 돌려준다(null = 무시).
+ *
+ * - 서버 푸시(source "push"): updatedAt 은 서버 시각. 저장값도 푸시면 updatedAt 으로 순서를 가린다.
+ *   저장값이 웹에서 왔으면 updatedAt(기기 시각)과 비교할 수 없으므로 서버 사건인 푸시를 따른다.
+ * - 웹(GOSCA_LIVE_SYNC): updatedAt 이 기기 시각이라 서버 값과 비교하지 않는다. 웹 값은 /api/user/pass 를
+ *   받은 그때의 서버 상태라 대개 맞지만, 그 요청이 서버 사건(입실·퇴실) 직전에 나간 응답일 수 있다.
+ *   그래서 푸시를 받은 지 30초 안에는 웹 값이 상태(state·key)를 바꾸지 못하게 한다
+ *   (특히 퇴실 END 뒤 IN_USE 로 되살리기). 같은 상태의 갱신(연장으로 endAt 변경 등)은 받는다.
+ * - 다른 지점·다른 key 의 END 는 언제나 무시한다(isForeignEnd).
+ */
+export function decideLive(
+  prev: StoredLive | null,
+  next: Live,
+  source: LiveSource,
+  nowSec: number,
+): StoredLive | null {
+  if (isForeignEnd(prev, next)) return null;
+  if (source === "push") {
+    if (prev?.source !== "web" && !shouldApplyLive(prev, next)) return null;
+  } else if (
+    prev?.source === "push" &&
+    prev.receivedAt != null &&
+    nowSec - prev.receivedAt < WEB_AFTER_PUSH_GRACE_SEC &&
+    (prev.state !== next.state || (!!prev.key && !!next.key && prev.key !== next.key))
+  ) {
+    return null;
+  }
+  if (next.state === "END") {
+    const ended: StoredLive = { state: "END", source, receivedAt: nowSec };
+    const pstore = next.pstore ?? prev?.pstore;
+    const key = next.key ?? prev?.key;
+    if (pstore) ended.pstore = pstore;
+    if (key) ended.key = key;
+    const updatedAt = next.updatedAt ?? prev?.updatedAt;
+    if (updatedAt) ended.updatedAt = updatedAt;
+    return ended;
+  }
+  return { ...next, source, receivedAt: nowSec };
 }
 
 /** 남은 비율 0~1. endAt 이 없으면 null(게이지 없음). */
@@ -240,6 +321,11 @@ export function buildLiveCardNotification(
       current: Math.round(ratio * PROGRESS_MAX),
     };
   }
+  if (live.endAt) {
+    // END 를 못 받아도 끝난 지 30분 뒤에는 기기가 카드를 지운다.
+    const left = (live.endAt + STALE_AFTER_END_SEC) * 1000 - nowMs;
+    if (left > 0) android.timeoutAfter = left;
+  }
   if (live.endAt && !ended) {
     android.showChronometer = true;
     android.chronometerDirection = "down";
@@ -256,9 +342,46 @@ export function buildLiveCardNotification(
     id: LIVE_CARD_ID,
     title: texts.title,
     body: texts.body,
-    data: { type: LIVE_PRESS_TYPE, pstore: live.pstore ?? "" },
+    // messageId: 그릴 때마다 바뀌는 값. 누름 중복 거름이 다음 누름을 막지 않게 한다.
+    data: { type: LIVE_PRESS_TYPE, pstore: live.pstore ?? "", messageId: `live-${nowMs}` },
     android,
   };
   if (texts.subtitle) notification.subtitle = texts.subtitle;
   return notification;
+}
+
+export type AndroidLiveAction =
+  | { kind: "cancelTrigger" }
+  | { kind: "cancel" }
+  | { kind: "display"; notification: Notification }
+  | { kind: "schedule"; notification: Notification; at: number };
+
+/**
+ * 안드로이드 카드에 할 일. 언제나 옛 예약(다음 단계 다시 그리기)을 먼저 지운다
+ * → 대기(WAITING)에서 종료 시각 없는 이용 중으로 바뀌거나 카드를 닫을 때 옛 예약이 카드를 되살리지 않는다.
+ */
+export function planAndroidLive(
+  live: Live | null,
+  nowMs: number,
+): AndroidLiveAction[] {
+  const actions: AndroidLiveAction[] = [{ kind: "cancelTrigger" }];
+  const nowSec = Math.floor(nowMs / 1000);
+  const notification =
+    live && !isLiveStale(live, nowSec) ? buildLiveCardNotification(live, nowMs) : null;
+  if (!live || !notification) {
+    actions.push({ kind: "cancel" });
+    return actions;
+  }
+  actions.push({ kind: "display", notification });
+  actions.push(...planNextStage(live, nowMs));
+  return actions;
+}
+
+/** 다음 단계(30%·10% 지점, 끝) 예약. 시각은 ms */
+export function planNextStage(live: Live, nowMs: number): AndroidLiveAction[] {
+  const at = nextStageAt(live, Math.floor(nowMs / 1000));
+  if (!at) return [];
+  const fireMs = at * 1000 + 1000;
+  const notification = buildLiveCardNotification(live, fireMs);
+  return notification ? [{ kind: "schedule", notification, at: fireMs }] : [];
 }
