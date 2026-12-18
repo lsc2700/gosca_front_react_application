@@ -6,11 +6,10 @@ import {
   freshPendingPushOpens,
   isRemotePushTrigger,
   PENDING_MAX_AGE_MS,
-  isPageLoadDone,
-  isPageLoadStart,
   isSilentPush,
   normalizePushData,
   PushOpenQueue,
+  pushOpenKey,
   RESEND_WINDOW_MS,
   type PushData,
 } from "./pushOpen.ts";
@@ -86,18 +85,37 @@ test("messageId 없는 누름(라이브 카드)은 잠깐 겹친 것만 거르�
   assert.equal(sent.length, 2);
 });
 
-test("웹 준비 신호(GOSCA_WEB_READY) 전에 보낸 것은 한 번 더 보낸다", () => {
+test("웹이 받았다고 답하지 않은 누름은 새 페이지 준비 때 다시 보내고, 답한 것은 안 보낸다", () => {
   const { queue, sent } = makeQueue();
   queue.push({ type: "A", messageId: "1" });
   queue.webLoaded();
   assert.equal(sent.length, 1);
+  // 리스너를 붙이기 전 페이지라 답이 없었다 → 준비 신호에 다시
   queue.webReady();
   assert.equal(sent.length, 2);
   assert.deepEqual(sent[1], { type: "A", messageId: "1" });
-  // 준비 뒤의 누름은 바로 한 번만
+  queue.ack(pushOpenKey({ type: "A", messageId: "1" }));
   queue.push({ type: "B", messageId: "2" });
+  queue.ack(pushOpenKey({ type: "B", messageId: "2" }));
+  assert.equal(queue.unackedCount, 0);
   queue.webReady();
   assert.equal(sent.length, 3);
+});
+
+test("첫 로드 뒤에는 화면 안 이동(onLoadStart)과 상관없이 바로 보낸다 — 안드로이드 SPA 이동에 멈추지 않게", () => {
+  const { queue, sent } = makeQueue();
+  queue.webLoaded();
+  queue.push({ type: "ADMIN_INBOX", pstore: "개발공간", noteId: "1", messageId: "m-spa" });
+  assert.equal(sent.length, 1);
+});
+
+test("사라지는 페이지에 보낸 누름(답 없음)은 새 페이지에 다시 간다", () => {
+  const { queue, sent, tick } = makeQueue();
+  queue.webLoaded();
+  queue.push({ type: "A", messageId: "1" });
+  tick(5_000);
+  queue.webReady(); // 새로고침된 새 페이지
+  assert.equal(sent.length, 2);
 });
 
 test("오래전에 보낸 것은 준비 신호가 늦게 와도 다시 안 보낸다", () => {
@@ -107,39 +125,7 @@ test("오래전에 보낸 것은 준비 신호가 늦게 와도 다시 안 보�
   tick(RESEND_WINDOW_MS + 1);
   queue.webReady();
   assert.equal(sent.length, 1);
-});
-
-test("준비 신호 없이 페이지가 바뀌면 보낸 것을 새 페이지에 다시 보낸다", () => {
-  const { queue, sent, tick } = makeQueue();
-  queue.webLoaded();
-  queue.push({ type: "A", messageId: "1" });
-  assert.equal(sent.length, 1);
-  queue.webUnloaded();
-  assert.equal(queue.waitingCount, 1);
-  queue.webLoaded();
-  assert.equal(sent.length, 2);
-  assert.deepEqual(sent[1], { type: "A", messageId: "1" });
-  // 준비 신호를 받은 페이지에서 보낸 것은 되돌리지 않는다.
-  queue.webReady();
-  queue.push({ type: "B", messageId: "2" });
-  queue.webUnloaded();
-  assert.equal(queue.waitingCount, 0);
-  // 60초 지난 것은 되돌리지 않는다.
-  queue.webLoaded();
-  queue.push({ type: "C", messageId: "3" });
-  tick(RESEND_WINDOW_MS + 1);
-  queue.webUnloaded();
-  assert.equal(queue.waitingCount, 0);
-});
-
-test("새 페이지를 읽기 시작하면 다시 들고 있는다", () => {
-  const { queue, sent } = makeQueue();
-  queue.webLoaded();
-  queue.webUnloaded();
-  queue.push({ type: "A", messageId: "1" });
-  assert.equal(sent.length, 0);
-  queue.webLoaded();
-  assert.equal(sent.length, 1);
+  assert.equal(queue.unackedCount, 0);
 });
 
 test("웹 스크립트는 GOSCA_PUSH_OPEN 에 data 전체를 싣고, 쪽지면 옛 이벤트도 붙인다", () => {
@@ -164,7 +150,8 @@ test("웹 스크립트는 GOSCA_PUSH_OPEN 에 data 전체를 싣고, 쪽지면 �
     }
   }
   new Function("window", "CustomEvent", script)(fakeWindow, FakeCustomEvent);
-  assert.deepEqual(got, data);
+  // 웹이 받았다고 답할 열쇠(pushOpenKey)를 같이 싣는다
+  assert.deepEqual(got, { ...data, pushOpenKey: pushOpenKey(data) });
 });
 
 test("silent=1 은 보이는 알림을 만들지 않는 갱신이다", () => {
@@ -194,33 +181,4 @@ test("아이폰 expo-notifications 누름은 원격 푸시 trigger 만 받는다
   assert.equal(isRemotePushTrigger(null), false);
   assert.equal(isRemotePushTrigger({ type: "timeInterval" }), false);
   assert.equal(isRemotePushTrigger({}), false);
-});
-
-test("안드로이드 화면 안 주소 변경(loading:false)은 페이지 읽기 시작이 아니다 → 대기열이 멈추지 않는다", () => {
-  assert.equal(isPageLoadStart({ loading: false }, "android"), false);
-  assert.equal(isPageLoadStart({ loading: true }, "android"), true);
-  assert.equal(isPageLoadStart({}, "android"), true);
-  assert.equal(isPageLoadStart(undefined, "android"), true);
-  // 아이폰은 진짜 이동에서도 loading:false 가 와서 거르지 않는다
-  assert.equal(isPageLoadStart({ loading: false }, "ios"), true);
-  const { queue, sent } = makeQueue();
-  queue.webLoaded();
-  // SPA 이동: onLoadStart(loading:false) 는 webUnloaded 를 부르지 않는다
-  if (isPageLoadStart({ loading: false }, "android")) queue.webUnloaded();
-  queue.push({ type: "ADMIN_INBOX", pstore: "개발공간", noteId: "1", messageId: "m-spa" });
-  assert.equal(sent.length, 1);
-});
-
-test("onLoadEnd 없이 멈춘 대기열은 진행률이 끝에 닿으면 한 번 풀린다", () => {
-  assert.equal(isPageLoadDone(true, 1), true);
-  assert.equal(isPageLoadDone(true, 0.6), false);
-  assert.equal(isPageLoadDone(false, 1), false);
-  assert.equal(isPageLoadDone(true, undefined), false);
-  const { queue, sent } = makeQueue();
-  queue.webLoaded();
-  queue.webUnloaded(); // 광고 iframe 을 읽는 중의 SPA 이동(loading:true)
-  queue.push({ type: "ADMIN_INBOX", pstore: "개발공간", noteId: "2", messageId: "m-iframe" });
-  assert.equal(sent.length, 0);
-  if (isPageLoadDone(true, 1)) queue.webLoaded();
-  assert.equal(sent.length, 1);
 });
