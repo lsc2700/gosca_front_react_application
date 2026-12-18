@@ -8,6 +8,7 @@ import {
   AppState,
   BackHandler,
   Dimensions,
+  Keyboard,
   Linking,
   NativeModules,
   Platform,
@@ -19,7 +20,8 @@ import { flushWebViewCookies } from "gosca-cookie-flush";
 import WebView from "react-native-webview";
 
 import { ConvertUrl } from "@tosspayments/widget-sdk-react-native/src/utils/convertUrl";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { keyboardBottomPadding } from "./utils/keyboardInset";
 import { iosSchemes } from "./constants/iosSchemes";
 import { displayGroupedAndroidNotification } from "./utils/groupedNotifications";
 import {
@@ -144,6 +146,22 @@ export default function App() {
   const deviceHeight = Dimensions.get("window").height;
   const deviceWidth = Dimensions.get("window").width;
   const webviewRef = useRef<WebView>(null);
+  // 안드로이드: edge-to-edge 라 키보드가 올라와도 창이 줄지 않는다 → 키보드 높이만큼 웹뷰 아래를 비워 입력 칸이 보이게 한다
+  const safeInsets = useSafeAreaInsets();
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  useEffect(() => {
+    if (Platform.OS !== "android") return undefined;
+    const show = Keyboard.addListener("keyboardDidShow", (e) =>
+      setKeyboardHeight(e.endCoordinates?.height ?? 0),
+    );
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardHeight(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  const keyboardPad =
+    Platform.OS === "android" ? keyboardBottomPadding(keyboardHeight, safeInsets.bottom) : 0;
   useEffect(() => {
     return subscribeGoscaNfc((event) => {
       if (event.action === "scan-unsupported") return;
@@ -779,7 +797,7 @@ export default function App() {
           </Text>
         </Pressable>
       ) : null}
-      <View style={{ flex: 1, backgroundColor: "#0E50C3" }}>
+      <View style={{ flex: 1, backgroundColor: "#0E50C3", paddingBottom: keyboardPad }}>
         <WebView
           key={webViewSession.key}
           ref={webviewRef}
