@@ -31,7 +31,8 @@ import notifee, { EventType } from "@notifee/react-native";
 import * as Notifications from "expo-notifications";
 import {
   buildPushOpenScript,
-  PUSH_OPEN_ACK,
+  isPageLoadDone,
+  isPageLoadStart,
   PushOpenQueue,
   type PushData,
 } from "./utils/pushOpen";
@@ -154,6 +155,8 @@ export default function App() {
   const devicePushTokenRef = useRef<string | null>(null);
   /** 푸시 누름 → 웹 GOSCA_PUSH_OPEN. 웹이 뜨기 전 누름은 들고 있다가 onLoadEnd 뒤에 보낸다. */
   const pushOpenQueueRef = useRef<PushOpenQueue | null>(null);
+  /** onLoadStart 로 대기열을 멈춘 뒤 아직 풀지 않았다(onLoadEnd·진행률 끝에서 푼다) */
+  const waitingForLoadRef = useRef(false);
   if (!pushOpenQueueRef.current) {
     pushOpenQueueRef.current = new PushOpenQueue((data: PushData) => {
       webviewRef.current?.injectJavaScript(
@@ -837,14 +840,6 @@ export default function App() {
               ) {
                 return;
               }
-              if (parsed.type === PUSH_OPEN_ACK) {
-                // 웹이 그 누름을 받았다 → 새 페이지에 다시 보내지 않는다
-                const ackKey = (parsed as { key?: unknown }).key;
-                if (typeof ackKey === "string") {
-                  pushOpenQueueRef.current?.ack(ackKey);
-                }
-                return;
-              }
               if (parsed.type === "GOSCA_WEB_READY") {
                 // 웹이 이벤트를 받을 준비가 됐다(약속 8-4). 그 전에 보낸 것을 다시 보낸다.
                 pushOpenQueueRef.current?.webReady();
@@ -1012,14 +1007,24 @@ export default function App() {
               /* noop */
             }
           }}
-          onLoadStart={() => {
-            // 푸시 누름 대기열은 페이지 바뀜을 여기서 가리지 않는다(웹 받음 확인·준비 신호로 다시 보냄)
-            liveTokenRelayRef.current?.webUnloaded();
+          onLoadStart={(e) => {
+            // 화면 안 주소 변경(안드로이드)은 페이지가 내려간 것이 아니다 → 대기열을 멈추지 않는다
+            if (isPageLoadStart(e.nativeEvent, Platform.OS)) {
+              waitingForLoadRef.current = true;
+              liveTokenRelayRef.current?.webUnloaded();
+              pushOpenQueueRef.current?.webUnloaded();
+            }
             loadFailedRef.current = false;
             if (!pageShownRef.current) setBootSplash(true);
             armLoadWatch();
           }}
           onLoadProgress={({ nativeEvent }) => {
+            // onLoadEnd 가 안 오는 시작(SPA 이동 등)으로 멈췄어도 다 읽히면 한 번 푼다
+            if (isPageLoadDone(waitingForLoadRef.current, nativeEvent.progress)) {
+              waitingForLoadRef.current = false;
+              pushOpenQueueRef.current?.webLoaded();
+              liveTokenRelayRef.current?.webLoaded();
+            }
             if (!hasWebViewPainted(nativeEvent.progress)) return;
             pageShownRef.current = true;
             clearRecoveryTimer();
@@ -1084,6 +1089,7 @@ export default function App() {
               webviewRef.current,
               devicePushTokenRef.current,
             );
+            waitingForLoadRef.current = false;
             pushOpenQueueRef.current?.webLoaded();
             liveTokenRelayRef.current?.webLoaded();
           }}
