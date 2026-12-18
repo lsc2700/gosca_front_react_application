@@ -1,0 +1,10 @@
+{
+  "name": "gosca-keyboard-inset",
+  "version": "1.0.0",
+  "description": "Report the Android keyboard height (edge-to-edge does not resize the window).",
+  "main": "index.ts",
+  "license": "UNLICENSED",
+  "peerDependencies": {
+    "expo": "*"
+  }
+}
