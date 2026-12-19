@@ -1052,7 +1052,10 @@ export default function App() {
               }
               if (parsed.type === "getLocation") {
                 // 웹 「내주변」 탭에서만 위치 동의·조회. 앱 시작 시에는 호출하지 않는다.
+                // 위치는 회원 웹이 떠 있을 때만 넣는다(안드로이드 iframe·바깥 페이지로 새지 않게)
+                if (!isOwnPage(currentUriRef.current)) return;
                 const payload = await fetchLocationForNearMe();
+                if (!isOwnPage(currentUriRef.current)) return;
                 const raw = JSON.stringify(payload);
                 webviewRef.current?.injectJavaScript(
                   `(function(){try{var d=${JSON.stringify(raw)};window.dispatchEvent(new CustomEvent('goscaNativeLocation',{detail:d}));window.dispatchEvent(new MessageEvent('message',{data:d}));}catch(e){}})();true;`,

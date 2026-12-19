@@ -15,6 +15,20 @@ const OWN_WEB_ONLY_TYPES = new Set([
   "GOSCA_SYNC_URL",
 ]);
 
+/**
+ * 앱 기능을 부르는 예전 메시지(위치·스토어 열기·영수증 공유·알림 권한·FCM 토큰·광고). 열쇠는 요구하지 않고(옛 웹 호환)
+ * 보낸 주소를 알면 회원 웹일 때만 받는다(아이폰은 iframe 주소까지 가림).
+ */
+const OWN_WEB_SENDER_TYPES = new Set([
+  "getLocation",
+  "GOSCA_OPEN_STORE",
+  "GOSCA_SHARE_RECEIPT_IMAGE",
+  "GOSCA_REQUEST_NOTIFICATION_PERMISSION",
+  "GOSCA_REQUEST_NATIVE_FCM",
+  "GOSCA_ADMOB_BANNER",
+  "GOSCA_ADMOB_NATIVE",
+]);
+
 function makeKey(): string {
   let out = "";
   for (let i = 0; i < 4; i += 1) out += Math.random().toString(36).slice(2, 10);
@@ -47,7 +61,11 @@ export function acceptWebMessage(
   msgKey: unknown,
   appKey: string = APP_MSG_KEY,
 ): boolean {
-  if (typeof type !== "string" || !OWN_WEB_ONLY_TYPES.has(type)) return true;
+  if (typeof type !== "string") return true;
+  if (OWN_WEB_SENDER_TYPES.has(type)) {
+    return !senderUrl || isOwnWebUrl(senderUrl, startUrl);
+  }
+  if (!OWN_WEB_ONLY_TYPES.has(type)) return true;
   if (senderUrl && !isOwnWebUrl(senderUrl, startUrl)) return false;
   return msgKey === appKey;
 }

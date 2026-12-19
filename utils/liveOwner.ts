@@ -1,6 +1,7 @@
 /**
  * 이용 현황 카드의 주인(로그인한 사용자) 상태. 로그아웃·계정 바꿈 때 앞 사용자의 카드를 남기지 않는다(2026-12-19).
- * - 로그아웃(웹 GOSCA_LIVE_CLEAR): 카드를 닫고, 다시 로그인하거나 로그인한 웹이 이용 현황을 보낼 때까지 푸시로 온 카드 값을 버린다
+ * - 로그아웃(웹 GOSCA_LIVE_CLEAR): 카드를 닫고, 다시 로그인(GOSCA_LIVE_OWNER)할 때까지 푸시·웹으로 온 카드 값을 버린다
+ *   (로그아웃 직후 늦게 끝난 웹 조회가 앞 사용자 카드를 되살리지 않게. 웹은 로그인 확인 응답마다 주인을 알린다)
  *   (서버는 로그아웃 뒤에도 이 기기로 앞 사용자의 상태 변경 푸시를 보낼 수 있다).
  * - 로그인(웹 GOSCA_LIVE_OWNER {uid}): 앞 주인과 다를 때만 카드를 닫는다(같은 사람이 다시 로그인하면 그대로).
  */
@@ -39,12 +40,10 @@ export function ownerOnLogout(): LiveOwnerState {
   return { uid: "", blocked: true };
 }
 
-/** 카드 값을 받을지. 로그인한 웹이 보낸 값이면 막힘을 푼다. */
+/** 카드 값을 받을지. 로그아웃 뒤(blocked)에는 로그인 신호가 올 때까지 어디서 온 값이든 버린다. */
 export function ownerAcceptLive(
   prev: LiveOwnerState,
-  source: "push" | "web",
+  _source: "push" | "web",
 ): { accept: boolean; next: LiveOwnerState } {
-  if (source === "web")
-    return { accept: true, next: { ...prev, blocked: false } };
   return { accept: !prev.blocked, next: prev };
 }

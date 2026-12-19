@@ -8,12 +8,13 @@ import {
   parseLiveOwner,
 } from "./liveOwner.ts";
 
-test("로그아웃 뒤에는 푸시로 온 카드 값을 버리고, 로그인한 웹 값이 오면 다시 받는다", () => {
+test("로그아웃 뒤에는 로그인 신호 전까지 푸시·웹 카드 값을 모두 버린다(늦게 끝난 웹 조회 포함)", () => {
   const out = ownerOnLogout();
   assert.equal(ownerAcceptLive(out, "push").accept, false);
-  const web = ownerAcceptLive(out, "web");
-  assert.equal(web.accept, true);
-  assert.equal(ownerAcceptLive(web.next, "push").accept, true);
+  assert.equal(ownerAcceptLive(out, "web").accept, false);
+  const back = ownerOnLogin(out, 1).next;
+  assert.equal(ownerAcceptLive(back, "push").accept, true);
+  assert.equal(ownerAcceptLive(back, "web").accept, true);
 });
 
 test("로그인: 다른 사람이면 카드를 닫고, 같은 사람이 다시 로그인하면 그대로 둔다", () => {

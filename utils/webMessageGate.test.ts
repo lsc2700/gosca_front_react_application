@@ -38,17 +38,14 @@ test("회원 웹 전용 메시지는 회원 웹이 맞는 열쇠를 실어 보�
     acceptWebMessage("GOSCA_WEB_READY", undefined, START, KEY, KEY),
     true,
   );
+  // 앱 기능 메시지는 열쇠 없이 받되 바깥 페이지가 보내면 거절
+  const legacy = (type: string, sender: string) =>
+    acceptWebMessage(type, sender, START, undefined, KEY);
+  assert.equal(legacy("getLocation", OWN), true);
+  assert.equal(legacy("getLocation", "https://pay.toss.im/x"), false);
+  assert.equal(legacy("GOSCA_OPEN_STORE", "https://ads.example.com/f"), false);
   // 그 밖의 메시지는 예전처럼
-  assert.equal(
-    acceptWebMessage(
-      "getLocation",
-      "https://pay.toss.im/x",
-      START,
-      undefined,
-      KEY,
-    ),
-    true,
-  );
+  assert.equal(legacy("loaded", "https://pay.toss.im/x"), true);
 });
 
 test("열쇠 스크립트는 회원 웹 호스트에만 열쇠를 넣는다", () => {
