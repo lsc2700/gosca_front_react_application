@@ -4,7 +4,9 @@ export function buildInjectNativeFcmTokenScript(token: string): string {
   return `(function(){try{window.__GOSCA_NATIVE_FCM_TOKEN__=${enc};window.dispatchEvent(new CustomEvent('goscaNativeFcmToken'));}catch(e){}})();true;`;
 }
 
-type WebViewInjectTarget = { injectJavaScript: (script: string) => void } | null;
+type WebViewInjectTarget = {
+  injectJavaScript: (script: string) => void;
+} | null;
 
 export function injectNativeFcmIntoWebView(
   wv: WebViewInjectTarget,
@@ -21,6 +23,7 @@ export function buildInjectNativeAppMetaScript(meta: {
   platform: string;
   bundleId: string;
   nativeAd?: boolean;
+  msgKey?: boolean;
 }): string {
   const enc = JSON.stringify(meta);
   return `(function(){try{window.__GOSCA_NATIVE_APP__=${enc};}catch(e){}})();true;`;
@@ -28,7 +31,13 @@ export function buildInjectNativeAppMetaScript(meta: {
 
 export function injectNativeAppMetaIntoWebView(
   wv: WebViewInjectTarget,
-  meta: { version: string; platform: string; bundleId: string; nativeAd?: boolean },
+  meta: {
+    version: string;
+    platform: string;
+    bundleId: string;
+    nativeAd?: boolean;
+    msgKey?: boolean;
+  },
 ): void {
   if (!wv) {
     return;

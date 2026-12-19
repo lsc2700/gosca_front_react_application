@@ -9,6 +9,13 @@ import * as LiveActivity from "../modules/gosca-live-activity";
 import { toContentState } from "./liveActivityState";
 import { createSerialQueue } from "./serialQueue";
 import {
+  ownerAcceptLive,
+  ownerOnLogin,
+  ownerOnLogout,
+  parseLiveOwner,
+  type LiveOwnerState,
+} from "./liveOwner";
+import {
   decideLive,
   isLiveStale,
   LIVE_CARD_ID,
@@ -30,6 +37,23 @@ const liveSerial = createSerialQueue();
  * 안드로이드 = notifee 진행 중 알림, 아이폰 = 라이브 액티비티.
  */
 const STORE_KEY = "gosca_live_card_v1";
+const OWNER_KEY = "gosca_live_owner_v1";
+
+async function loadOwner(): Promise<LiveOwnerState> {
+  try {
+    return parseLiveOwner(await AsyncStorage.getItem(OWNER_KEY));
+  } catch {
+    return parseLiveOwner(null);
+  }
+}
+
+async function saveOwner(owner: LiveOwnerState): Promise<void> {
+  try {
+    await AsyncStorage.setItem(OWNER_KEY, JSON.stringify(owner));
+  } catch {
+    /* 다음 로그인·로그아웃 때 다시 맞춘다 */
+  }
+}
 
 async function loadStored(): Promise<StoredLive | null> {
   try {
@@ -132,6 +156,11 @@ export async function syncLive(
   if (!live) return;
   await liveSerial(async () => {
     try {
+      // 로그아웃 뒤 서버가 보낸 앞 사용자의 값은 버린다(liveOwner.ts)
+      const owner = await loadOwner();
+      const gate = ownerAcceptLive(owner, opts.source ?? "push");
+      if (gate.next.blocked !== owner.blocked) await saveOwner(gate.next);
+      if (!gate.accept) return;
       const prev = await loadStored();
       const nowSec = Math.floor(Date.now() / 1000);
       const next = decideLive(prev, live, opts.source ?? "push", nowSec);
@@ -148,22 +177,41 @@ export async function syncLive(
   });
 }
 
+async function closeAllLiveNow(): Promise<void> {
+  await AsyncStorage.removeItem(STORE_KEY);
+  if (Platform.OS === "android") {
+    await notifee.cancelTriggerNotification(LIVE_CARD_ID);
+    await notifee.cancelNotification(LIVE_CARD_ID);
+  } else if (Platform.OS === "ios") {
+    await LiveActivity.end();
+  }
+}
+
 /**
- * 로그아웃·다른 계정 로그인(웹 GOSCA_LIVE_CLEAR): 앞 사용자의 카드·예약·라이브 액티비티를 모두 닫고 저장값을 지운다.
- * 다음 사용자의 카드는 웹 이용 현황·서버 푸시로 다시 뜬다.
+ * 로그아웃(웹 GOSCA_LIVE_CLEAR): 앞 사용자의 카드·예약·라이브 액티비티를 모두 닫고 저장값을 지운다.
+ * 다시 로그인할 때까지 푸시로 온 카드 값은 버린다. 다음 사용자의 카드는 웹 이용 현황·서버 푸시로 다시 뜬다.
+ * (아이폰 서버 push-to-start 로 시작되는 카드는 앱이 막을 수 없다 → 서버가 로그아웃한 기기 토큰을 떼야 함)
  */
 export async function clearAllLive(): Promise<void> {
   await liveSerial(async () => {
     try {
-      await AsyncStorage.removeItem(STORE_KEY);
-      if (Platform.OS === "android") {
-        await notifee.cancelTriggerNotification(LIVE_CARD_ID);
-        await notifee.cancelNotification(LIVE_CARD_ID);
-      } else if (Platform.OS === "ios") {
-        await LiveActivity.end();
-      }
+      await saveOwner(ownerOnLogout());
+      await closeAllLiveNow();
     } catch (e) {
       console.warn("[gosca] live clear failed", e);
+    }
+  });
+}
+
+/** 로그인(웹 GOSCA_LIVE_OWNER {uid}): 앞 주인과 다른 사람이면 카드를 닫는다. */
+export async function setLiveOwner(uid: unknown): Promise<void> {
+  await liveSerial(async () => {
+    try {
+      const { next, clear } = ownerOnLogin(await loadOwner(), uid);
+      await saveOwner(next);
+      if (clear) await closeAllLiveNow();
+    } catch (e) {
+      console.warn("[gosca] live owner failed", e);
     }
   });
 }

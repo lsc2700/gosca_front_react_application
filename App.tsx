@@ -48,6 +48,7 @@ import {
 } from "./utils/pushOpenNative";
 import {
   clearAllLive,
+  setLiveOwner,
   startLiveCardTicker,
   syncLive,
   syncLiveFromPush,
@@ -93,6 +94,7 @@ import { handleNfcWebMessage } from "./utils/nfcTagToken";
 import {
   isMemberWebPage,
   isOwnWebUrl,
+  memberWebHosts,
   ownWebOrigin,
   pickReloadBase,
   withReloadToken,
@@ -103,9 +105,9 @@ import {
   type RecentNfcLink,
 } from "./utils/nfcLink";
 import {
+  acceptWebMessage,
   APP_MSG_KEY,
   appMsgKeyScript,
-  WebMessageGate,
 } from "./utils/webMessageGate";
 import {
   ensureNfcEnabled,
@@ -149,7 +151,12 @@ const url =
     : (Constants.expoConfig?.extra as { webUrl?: string } | undefined)
         ?.webUrl || FALLBACK_WEB_URL;
 
+/** 앱 열쇠를 넣을 회원 웹 호스트 */
+const MEMBER_WEB_HOSTS_FOR_KEY = memberWebHosts(url);
+
 const nativeAppMeta = {
+  /** 이 앱은 회원 웹 전용 메시지에 열쇠(__GOSCA_APP_MSG_KEY__)를 요구한다 → 웹은 열쇠를 기다렸다 실어 보낸다 */
+  msgKey: true,
   version: String(Constants.expoConfig?.version ?? "4.1.10"),
   platform: Platform.OS,
   nativeAd: true,
@@ -265,8 +272,6 @@ export default function App() {
       isOwnWebUrl(href || currentUriRef.current || url, url),
     [],
   );
-  /** 회원 웹 전용 메시지 확인(페이지별 앱 열쇠) */
-  const webMessageGateRef = useRef(new WebMessageGate(url));
   /**
    * 앱 열쇠를 회원 웹 최상위 문서에 넣는다. 안드로이드는 문서 시작 스크립트가 새 문서보다 먼저 돈다는 보장이 없어
    * 화면이 그려질 때와 로드가 끝날 때 한 번 더 넣는다.
@@ -275,15 +280,13 @@ export default function App() {
     (href?: string | null) => {
       if (!isOwnPage(href)) return;
       webviewRef.current?.injectJavaScript(
-        `(function(){${appMsgKeyScript(APP_MSG_KEY)}})();true;`,
+        `(function(){${appMsgKeyScript(MEMBER_WEB_HOSTS_FOR_KEY, APP_MSG_KEY)}})();true;`,
       );
     },
     [isOwnPage],
   );
   /** 마지막 onLoadStart 시각(onLoadEnd 가 오면 0). 끝나지 않고 취소된 이동을 알아보는 데 쓴다. */
   const loadPendingSinceRef = useRef(0);
-  /** 이번 로드에서 열쇠 확인을 처음으로 돌렸는지 */
-  const gateResetForLoadRef = useRef(false);
   /**
    * 대기열을 지금 떠 있는 페이지 기준으로 다시 맞춘다.
    * 아이폰은 앱으로 넘어가는 링크(카카오 등)·취소된 이동이 onLoadStart 만 보내고 onLoadEnd 를 보내지 않아
@@ -911,7 +914,7 @@ export default function App() {
           injectedJavaScriptBeforeContentLoaded={`
             (function() {
               try { window.__GOSCA_NATIVE_APP__ = ${JSON.stringify(nativeAppMeta)}; } catch (e) {}
-              ${appMsgKeyScript(APP_MSG_KEY)}
+              ${appMsgKeyScript(MEMBER_WEB_HOSTS_FOR_KEY, APP_MSG_KEY)}
               var _open = window.open;
               window.open = function(u){
                 try {
@@ -943,9 +946,10 @@ export default function App() {
               }
               // 회원 웹 전용 메시지를 결제 PG 같은 바깥 페이지가 보냈으면 무시한다.
               if (
-                !webMessageGateRef.current.accept(
+                !acceptWebMessage(
                   parsed.type,
                   event.nativeEvent.url,
+                  url,
                   (parsed as { msgKey?: unknown }).msgKey,
                 )
               )
@@ -997,6 +1001,11 @@ export default function App() {
                 void syncLive((parsed as { live?: unknown }).live, {
                   source: "web",
                 });
+                return;
+              }
+              if (parsed.type === "GOSCA_LIVE_OWNER") {
+                // 로그인: 앞 사용자와 다르면 카드를 닫는다
+                void setLiveOwner((parsed as { uid?: unknown }).uid);
                 return;
               }
               if (parsed.type === "GOSCA_LIVE_CLEAR") {
@@ -1164,9 +1173,6 @@ export default function App() {
           onLoadStart={({ nativeEvent }) => {
             const loadingOwnWeb = isOwnPage(nativeEvent.url);
             loadPendingSinceRef.current = Date.now();
-            // 열쇠 확인은 새 문서를 실제로 읽을 때(onLoadProgress) 처음으로 돌린다.
-            // 안드로이드는 화면 안 이동(pushState)에도 onLoadStart 를 보내므로 여기서 돌리면 같은 문서인데 풀린다.
-            gateResetForLoadRef.current = false;
             // 안드로이드 웹뷰는 화면 안 이동(pushState)에도 onLoadStart 를 보내고 onLoadEnd 는 보내지 않아 대기열이 멈춘다.
             // 회원 웹(webReadyResend, 2026-12-19 운영)이 화면 안 이동 뒤·앱 복귀 때 GOSCA_WEB_READY 를 다시 보내 풀어 준다.
             liveTokenRelayRef.current?.webUnloaded(loadingOwnWeb);
@@ -1179,10 +1185,6 @@ export default function App() {
             armLoadWatch();
           }}
           onLoadProgress={({ nativeEvent }) => {
-            if (nativeEvent.progress < 1 && !gateResetForLoadRef.current) {
-              gateResetForLoadRef.current = true;
-              webMessageGateRef.current.reset();
-            }
             if (!hasWebViewPainted(nativeEvent.progress)) return;
             injectAppMsgKey(nativeEvent.url);
             pageShownRef.current = true;
@@ -1237,7 +1239,6 @@ export default function App() {
             const description = (event.nativeEvent as { description?: string })
               .description;
             loadPendingSinceRef.current = 0;
-            gateResetForLoadRef.current = false;
             if (loadFailedRef.current && description) {
               // 읽기 실패: 대기열이 읽는 중 상태로 멈추지 않게 지금 떠 있는 페이지 기준으로 다시 맞춘다
               resyncQueuesToCurrentPage();
