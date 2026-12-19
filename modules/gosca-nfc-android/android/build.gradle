@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.gosca.nfcandroid'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.goscanfcandroid"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // 되살린 실행인지(GoscaLaunchState.restored). 같은 저장소의 로컬 모듈.
+  implementation project(':gosca-launch-intent')
+}

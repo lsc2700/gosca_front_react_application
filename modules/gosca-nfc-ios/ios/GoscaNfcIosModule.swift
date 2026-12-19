@@ -31,6 +31,11 @@ public class GoscaNfcIosModule: Module {
       _ = url
       self.sendEvent("onTag", ["action": "write-unsupported"])
     }
+
+    /** 부팅 뒤 흐른 시간(ms). 다윈의 CLOCK_MONOTONIC 은 잠든 동안에도 흐르고 기기 시계를 바꿔도 흔들리지 않는다. */
+    Function("bootClockMs") { () -> Double in
+      Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000
+    }
   }
 
   private func emit(_ action: String, _ url: String?) {

@@ -22,6 +22,7 @@ if (
 }
 
 const withIosNfc = require("./plugins/withIosNfc");
+const withAndroidNfc = require("./plugins/withAndroidNfc");
 const withLiveActivity = require("./plugins/withLiveActivity");
 const withLaunchRestoreFlag = require("./plugins/withLaunchRestoreFlag");
 
@@ -47,6 +48,8 @@ if (webUrl && config.expo && config.expo.extra) {
 /** NFC 입실 권한은 NFC 를 쓰는 고스카 앱만(다른 두 앱 프로필에는 NFC 기능이 없다). */
 // 플러그인은 expo 객체에 적용해야 mods 가 읽힌다(바깥 객체 맨 위 키는 버려진다).
 if (config.expo && variant === "gosca") config.expo = withIosNfc(config.expo);
+// 안드로이드: 스티커 주소(/nfc)를 이 앱이 받게 한다. 읽기 모듈(modules/gosca-nfc-android)은 세 앱 모두 연결되지만 웹이 켜지 않으면 쓰지 않는다.
+if (config.expo && variant === "gosca") config.expo = withAndroidNfc(config.expo, webUrl);
 // NFC 모듈(CoreNFC)은 세 앱 모두에 연결되므로 사용 문구는 모두 넣는다(없으면 심사 ITMS-90683). 읽기는 고스카만.
 if (config.expo && config.expo.ios) {
   config.expo.ios.infoPlist = {

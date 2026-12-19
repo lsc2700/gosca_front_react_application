@@ -93,7 +93,6 @@ import {
 import Constants from "expo-constants";
 import { handleNfcWebMessage } from "./utils/nfcTagToken";
 import {
-  isMemberWebPage,
   isOwnWebUrl,
   memberWebHosts,
   ownWebOrigin,
@@ -103,8 +102,17 @@ import {
 import {
   acceptNfcLink,
   nfcLinkToken,
+  nfcTagTaken,
+  planNfcTag,
   type RecentNfcLink,
 } from "./utils/nfcLink";
+import { fallbackNfcClock, makeAppNfcClock } from "./utils/nfcClock";
+import {
+  makeNfcTagId,
+  nfcTagDeliveryScript,
+  parseNfcTagResult,
+  type NfcTagResult,
+} from "./utils/nfcTagDelivery";
 import {
   acceptWebMessage,
   APP_MSG_KEY,
@@ -115,11 +123,72 @@ import {
 import {
   ensureNfcEnabled,
   injectNfcToWeb,
+  nativeBootClock,
   prepareNfcScan,
   prepareNfcWrite,
   releaseNfc,
   subscribeGoscaNfc,
+  type GoscaNfcEvent,
 } from "./utils/goscaNfc";
+
+/** 스티커 넘기기의 시계(부팅 시계 우선, 옛 빌드는 짐작 시계) */
+const nfcClock = makeAppNfcClock(nativeBootClock, fallbackNfcClock);
+
+/**
+ * 웹이 받을 수 있을 때까지 읽은 스티커를 들고 있는 시간. 마지막으로 읽은 때부터 10초(문 앞에서 기다리는 정도),
+ * 다시 대도 처음 읽은 때부터 30초를 넘기지 않는다(자리를 뜬 뒤 늦게 입실·문 열림이 일어나지 않게).
+ */
+const NFC_TAG_HOLD_MS = 10_000;
+const NFC_TAG_MAX_HOLD_MS = 30_000;
+/**
+ * 'tag' 에 합쳐 둔 링크를 열 수 있는 시간(링크가 온 때부터). 들고 있는 시간(마지막 읽기부터 10초)이 끝나 놓아 줄 때도
+ * 링크가 열리도록 그보다 길게, 들고 있는 상한(30초)과 같게 둔다.
+ */
+const NFC_HELD_LINK_MAX_MS = NFC_TAG_MAX_HOLD_MS;
+/** 넣기·최근 스티커 기록을 남겨 두는 시간(거르기 창 10초보다 넉넉히) */
+const NFC_TAG_RECORD_KEEP_MS = 30_000;
+/** 웹이 아직 받을 수 없을 때(리스너 전·다시 띄우는 중) 다시 넣어 보는 간격 */
+const NFC_TAG_RETRY_MS = 400;
+/** 넣은 뒤 웹의 답(GOSCA_NFC_TAG_RESULT)을 기다리는 시간. 넘으면 같은 넣기 번호로 다시 넣는다(문서 안에서 한 번만 넘김). */
+const NFC_TAG_REPLY_MS = 1_500;
+/**
+ * 넣고 이만큼 답이 없으면 그 넣기는 끝난 것으로 본다(답 기다리기를 그만둠). 넣는 스크립트는 넘기기 전에 「받음」 답부터
+ * 보내므로(nfcTagDelivery) 대개 넘어가지 않은 것이지만, 답이 아주 늦게 올 수도 있어 확정하지는 않는다 → 그 기록에 붙여 둔
+ * 링크는 열지 않고 버린다(두 번 처리보다 다시 대기).
+ */
+const NFC_TAG_SILENT_MS = 3_000;
+
+/** 웹에 넘기려고 들고 있는 스티커. at 은 (마지막으로) 읽은 시각, sentAt 은 마지막으로 넣은 시각(답 기다리는 중), 0 이면 안 넣음. id 는 일회용 넣기 번호. */
+type PendingNfcTag = {
+  event: GoscaNfcEvent;
+  key: string;
+  at: number;
+  /** 처음 읽은 시각(다시 대도 그대로) */
+  firstReadAt: number;
+  id: string;
+  sentAt: number;
+  /** 넣기 차수(다시 넣을 때마다 1 올림). 늦게 온 앞 차수의 「아직」 답을 가려낸다. */
+  attempt: number;
+  /** 합친 같은 스티커 링크. 이 'tag' 가 넘어가지 않았다고 확정되면 이 링크로 연다. */
+  link: NfcHeldLink | null;
+  /** 문열기 버튼 차수. 버튼을 누른 뒤 읽은 것은 앞 차수의 답 기다리는 번호를 이어 쓰지 않는다. */
+  epoch: number;
+};
+/**
+ * 'tag' 에 합쳐 둔 같은 스티커 링크. at 은 링크가 온 시각 — 여기서 NFC_HELD_LINK_MAX_MS 가 지나면 열지 않고 버린다
+ * (답이 아주 늦게 와도 자리를 뜬 뒤 입실·문 열림이 일어나지 않게).
+ */
+type NfcHeldLink = { url: string; at: number };
+/** 넣은 넣기 기록(번호마다, 마지막 차수의 답이 오면 지움). at 은 마지막으로 넣은 시각. */
+type SentNfcTag = {
+  key: string;
+  event: GoscaNfcEvent;
+  at: number;
+  attempt: number;
+  /** 넘어가지 않았다고 확정되면(「아직」·「버림」 답) 열 링크. 「받음」이거나 답 없이 NFC_TAG_SILENT_MS 가 지나면 버린다. */
+  link: NfcHeldLink | null;
+  epoch: number;
+};
 
 interface navType {
   url: string;
@@ -194,13 +263,353 @@ export default function App() {
   }, []);
   const keyboardPad =
     Platform.OS === "android" ? keyboardBottomPadding(keyboardHeight) : 0;
+  /**
+   * 스티커마다 마지막으로 처리한 기록(시각·경로·받은 문서). 링크(Linking: 꺼진 앱·뒤에 있던 앱에 댄 스티커)와
+   * 'tag'(앞에 있는 앱의 읽기 모드·문열기 버튼)가 함께 쓴다 → 같은 스티커가 두 길로 잇달아 와도 10초 안이면 한 번만
+   * (입실 직후 두 번째 호출로 퇴실로 뒤집히지 않게). 'tag' 끼리 8초 안 반복은 받은 그 문서에만 넘긴다(planNfcTag).
+   * 스티커마다 따로 두어, 늦게 온 다른 스티커의 기록이 앞 기록을 덮지 않게 한다. 문열기 버튼(scan)을 누르면 비운다.
+   */
+  const recentNfcLinksRef = useRef(
+    new Map<string, NonNullable<RecentNfcLink> & { epoch: number }>(),
+  );
+  /**
+   * 그 스티커의 최근 기록. minEpoch 를 주면 그 문열기 버튼 차수보다 앞선 기록은 없는 것으로 본다
+   * → 버튼을 누른 뒤 읽은 'tag' 는 방금 처리한 스티커라도 보낸다(링크 거르기는 모든 기록을 그대로 씀).
+   */
+  const recentNfcLink = (key: string, minEpoch?: number): RecentNfcLink => {
+    const now = nfcClock();
+    for (const [token, record] of recentNfcLinksRef.current) {
+      if (now - record.at > NFC_TAG_RECORD_KEEP_MS)
+        recentNfcLinksRef.current.delete(token);
+    }
+    const record = recentNfcLinksRef.current.get(key);
+    if (!record) return null;
+    if (minEpoch !== undefined && record.epoch < minEpoch) return null;
+    return record;
+  };
+  /**
+   * epoch: 그 처리가 속한 문열기 버튼 차수(늦게 온 답이면 넣을 때의 차수). 같은 스티커의 더 새 차수 기록이 있으면 덮지 않는다
+   * (버튼 앞에 넣은 것의 「받음」이 늦게 와 버튼 뒤 기록을 옛 차수로 바꾸면, 다음 'tag' 거르기에서 빠짐).
+   */
+  const rememberNfcLink = (record: RecentNfcLink, epoch: number) => {
+    if (!record) return;
+    const prev = recentNfcLinksRef.current.get(record.token);
+    if (prev && prev.epoch > epoch) return;
+    recentNfcLinksRef.current.set(record.token, { ...record, epoch });
+  };
+  const pendingNfcTagRef = useRef<PendingNfcTag | null>(null);
+  const pendingNfcTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /**
+   * 웹에 넣고 마지막 차수의 답이 아직 확정되지 않은 넣기(일회용 번호 → 기록). 답은 이 번호로만 받는다(앱 열쇠를 싣지 않음).
+   * 들고 있던 것을 바꾸거나 버린 뒤에 「받음」 답이 와도 기록에 남긴다.
+   */
+  const sentNfcTagsRef = useRef(new Map<string, SentNfcTag>());
+  /**
+   * 링크를 'tag' 에 합치지 않고 여는 함수(아래 링크 효과가 채움). 웹뷰를 새로 띄워 연다
+   * → 그 문서에 밀려 있던 넣기 스크립트가 옛 웹뷰와 함께 사라진다.
+   */
+  const openNfcLinkRef = useRef<((incoming: string) => void) | null>(null);
+  const ownWebShown = () => isOwnWebUrl(currentUriRef.current || url, url);
+  /**
+   * 웹뷰를 새로 띄우도록 예약했고 새 웹뷰가 아직 붙지 않았는지. 그 사이에는 넣지 않는다
+   * (곧 사라질 옛 웹뷰가 받으면 입실 요청이 끊긴 채 「넘김」으로 남음).
+   */
+  const nfcWebViewSwapRef = useRef(false);
+  const dropPendingNfcTag = () => {
+    pendingNfcTagRef.current = null;
+    if (pendingNfcTimerRef.current) clearTimeout(pendingNfcTimerRef.current);
+    pendingNfcTimerRef.current = null;
+  };
+  /** 오래된 넣기 기록(마지막으로 넣은 지 30초)을 지운다. */
+  const pruneSentNfcTags = (now: number) => {
+    const sent = sentNfcTagsRef.current;
+    for (const [id, entry] of sent) {
+      if (now - entry.at > NFC_TAG_RECORD_KEEP_MS) sent.delete(id);
+    }
+  };
+  /** 답을 기다리는 중인(넣은 지 NFC_TAG_SILENT_MS 안, 답 없음) 넣기 기록인지 — 넘어갔을 수도 있다. */
+  const nfcTagAwaiting = (entry: SentNfcTag, now: number) =>
+    now - entry.at < NFC_TAG_SILENT_MS;
+  /** 같은 스티커의 답을 기다리는 넣기 번호(최근 것). epoch 를 주면 그 버튼 차수의 것만. */
+  const awaitingNfcTagId = (
+    key: string,
+    now: number,
+    epoch?: number,
+  ): string | null => {
+    let found: string | null = null;
+    for (const [id, entry] of sentNfcTagsRef.current) {
+      if (epoch !== undefined && entry.epoch !== epoch) continue;
+      if (entry.key === key && nfcTagAwaiting(entry, now)) found = id;
+    }
+    return found;
+  };
+  /** 문열기 버튼을 누를 때마다 올린다(PendingNfcTag.epoch). */
+  const nfcScanEpochRef = useRef(0);
+  /**
+   * 들고 있던 것을 끝낸다. 합친 링크는 그 'tag' 가 넘어가지 않았다고 확정될 때만 연다:
+   * 넣은 적이 없거나 답이 왔으면(「아직」) 바로, 마지막 넣기의 답을 기다리는 중이면 그 기록에 붙여 두고
+   * 답이 「아직」·「버림」으로 오면 연다. 「받음」이거나 답 없이 NFC_TAG_SILENT_MS 가 지나면 버린다
+   * (넘어갔을 수 있는 'tag' 와 따로 열면 같은 스티커가 두 번 처리됨 — 입실 직후 퇴실. 두 번 처리보다 다시 대기를 고른다).
+   * 결제 PG 같은 바깥 페이지가 떠 있으면 링크도 버린다(진행 중인 결제를 덮지 않게).
+   */
+  const releasePendingNfcTag = () => {
+    const pending = pendingNfcTagRef.current;
+    dropPendingNfcTag();
+    if (!pending?.link || !ownWebShown()) return;
+    const entry = sentNfcTagsRef.current.get(pending.id);
+    if (entry) {
+      // 답을 기다리는 중이면 붙여 둔다. 답 없이 시간이 지났으면(넘어갔는지 모름) 버리고 알린다.
+      if (nfcTagAwaiting(entry, nfcClock())) {
+        entry.link = pending.link;
+        watchSilentNfcLinks();
+      } else {
+        noticeUncertainNfcTag();
+      }
+      return;
+    }
+    openHeldNfcLink(pending.link);
+  };
+  const nfcSilentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nfcNoticeAtRef = useRef(-Infinity);
+  /**
+   * 넘어갔는지 모르는 채 링크를 버렸다 → 사용자에게 알린다(조용히 사라지지 않게). 다시 대라고 하지 않는다
+   * (넘어갔다면 다시 댄 것이 퇴실이 됨) — 화면에서 상태를 보고 필요하면 다시 대게 한다. 잇달아 뜨지 않게 5초에 한 번.
+   */
+  const noticeUncertainNfcTag = () => {
+    const now = nfcClock();
+    if (now - nfcNoticeAtRef.current < 5_000) return;
+    nfcNoticeAtRef.current = now;
+    Alert.alert(
+      "입실 스티커",
+      "스티커 처리 결과를 확인하지 못했습니다. 화면에서 입실 상태를 확인한 뒤, 처리되지 않았으면 스티커를 다시 대 주세요.",
+    );
+  };
+  /**
+   * 들고 있지 않은 넣기 기록에 붙여 둔 링크 중 답 없이 NFC_TAG_SILENT_MS 가 지난 것을 버리고 알린다.
+   * 남은 것이 있으면 그 시각에 다시 본다.
+   */
+  const watchSilentNfcLinks = () => {
+    if (nfcSilentTimerRef.current) clearTimeout(nfcSilentTimerRef.current);
+    nfcSilentTimerRef.current = null;
+    const now = nfcClock();
+    const pendingId = pendingNfcTagRef.current?.id;
+    let next = Infinity;
+    let dropped = false;
+    for (const [id, entry] of sentNfcTagsRef.current) {
+      if (!entry.link || id === pendingId) continue;
+      if (nfcTagAwaiting(entry, now)) {
+        next = Math.min(next, entry.at + NFC_TAG_SILENT_MS);
+        continue;
+      }
+      entry.link = null;
+      dropped = true;
+    }
+    if (dropped) noticeUncertainNfcTag();
+    if (next !== Infinity)
+      nfcSilentTimerRef.current = setTimeout(
+        watchSilentNfcLinks,
+        Math.max(0, next - now) + 50,
+      );
+  };
+  /** 합쳐 둔 링크를 연다. 온 지 30초가 지났거나 바깥 페이지가 떠 있으면 버린다. */
+  const openHeldNfcLink = (link: NfcHeldLink) => {
+    if (nfcClock() - link.at > NFC_HELD_LINK_MAX_MS || !ownWebShown()) return;
+    openNfcLinkRef.current?.(link.url);
+  };
+  /**
+   * 같은 스티커 링크가 왔을 때 그 스티커를 'tag' 로 넘기는 중이면 링크를 그 'tag' 에 합치고 true(따로 열면 두 번 처리될 수 있음).
+   * - 들고 있는 같은 스티커가 있으면 거기에 합친다(새로 댄 것이므로 들고 있는 시간을 다시 셈).
+   * - 들고 있지 않은 같은 스티커의 넣기가 답을 기다리는 중이면(넘어갔을 수도 있음) 그 기록에 붙인다
+   *   → 「아직」·「버림」이면 열고, 「받음」이거나 답 없이 시간이 지나면 버린다.
+   * 넘기는 중인 같은 스티커가 없으면 false → 링크로 연다(같은 스티커가 최근 처리됐으면 링크 거르기가 막음).
+   */
+  const mergeLinkIntoNfcTag = (token: string, incoming: string): boolean => {
+    const now = nfcClock();
+    const pending = pendingNfcTagRef.current;
+    if (pending?.key === token) {
+      pending.at = now;
+      if (now - pending.firstReadAt > NFC_TAG_MAX_HOLD_MS)
+        pending.firstReadAt = now;
+      pending.link = { url: incoming, at: now };
+      return true;
+    }
+    // 문열기 버튼을 누른 뒤의 링크는 앞 차수의 넣기에 붙이지 않는다(나중에 그 링크가 열리면 버튼 흐름이 끊김).
+    // 앞 차수의 같은 스티커가 답을 기다리는 중이면 false → 부르는 쪽이 열지 않고 알린다.
+    const id = awaitingNfcTagId(token, now, nfcScanEpochRef.current);
+    const last = id ? sentNfcTagsRef.current.get(id) : undefined;
+    if (!last) return false;
+    last.link = { url: incoming, at: now };
+    watchSilentNfcLinks();
+    return true;
+  };
+  /**
+   * 들고 있는 스티커를 웹에 넣어 본다. 받을 수 있는지는 넣는 스크립트가 그 문서 안에서 직접 본다(nfcTagDelivery).
+   * 답을 기다리는 중이면 기다리고, 답이 없으면(다시 띄우는 중·빈 문서·바깥 문서 — 넘어가지 않음) 같은 넣기 번호로 다시 넣는다.
+   */
+  const attemptNfcTag = () => {
+    if (pendingNfcTimerRef.current) clearTimeout(pendingNfcTimerRef.current);
+    pendingNfcTimerRef.current = null;
+    const pending = pendingNfcTagRef.current;
+    if (!pending) return;
+    const now = nfcClock();
+    // 결제 PG 같은 바깥 페이지로 갔으면 버린다(입실 토큰은 회원 웹에만, 합친 링크도 결제 화면을 덮지 않게 버림).
+    if (!ownWebShown()) {
+      dropPendingNfcTag();
+      return;
+    }
+    // 받을 웹이 오래 없었다 → 끝낸다(자리를 뜬 뒤 늦게 입실·문 열림이 일어나지 않게).
+    if (
+      now - pending.at > NFC_TAG_HOLD_MS ||
+      now - pending.firstReadAt > NFC_TAG_MAX_HOLD_MS
+    ) {
+      releasePendingNfcTag();
+      return;
+    }
+    const later = (ms: number) => {
+      pendingNfcTimerRef.current = setTimeout(attemptNfcTag, ms);
+    };
+    if (nfcWebViewSwapRef.current) {
+      later(NFC_TAG_RETRY_MS);
+      return;
+    }
+    if (pending.sentAt && now - pending.sentAt < NFC_TAG_REPLY_MS) {
+      later(NFC_TAG_REPLY_MS - (now - pending.sentAt));
+      return;
+    }
+    const plan = planNfcTag(
+      recentNfcLink(pending.key, pending.epoch),
+      pending.key,
+      pending.at,
+    );
+    if (!plan.send) {
+      releasePendingNfcTag();
+      return;
+    }
+    const web = webviewRef.current;
+    if (!web) {
+      later(NFC_TAG_RETRY_MS);
+      return;
+    }
+    pending.sentAt = now;
+    pending.attempt += 1;
+    pruneSentNfcTags(now);
+    sentNfcTagsRef.current.set(pending.id, {
+      key: pending.key,
+      event: pending.event,
+      at: now,
+      attempt: pending.attempt,
+      link: null,
+      epoch: pending.epoch,
+    });
+    web.injectJavaScript(
+      nfcTagDeliveryScript({
+        id: pending.id,
+        attempt: pending.attempt,
+        url: pending.event.url,
+        onlyDoc: plan.onlyDoc,
+        hosts: MEMBER_WEB_HOSTS_FOR_KEY,
+      }),
+    );
+    later(NFC_TAG_REPLY_MS);
+  };
+  const onNfcTagResult = (result: NfcTagResult) => {
+    // 앱이 넣은 번호의 답만 받는다(번호는 스티커마다 새로 만든 일회용 값).
+    const sent = sentNfcTagsRef.current.get(result.id);
+    if (!sent) return;
+    const pending = pendingNfcTagRef.current;
+    const isPending = pending?.id === result.id;
+    if (result.status === "taken") {
+      // 웹이 받았다(어느 차수든) → 들고 있는 것이 바뀌었어도 기록한다(같은 스티커가 링크·tag 로 뒤이어 와도 거르게).
+      // 합친 링크는 버린다(이미 처리됨).
+      sentNfcTagsRef.current.delete(result.id);
+      rememberNfcLink(
+        nfcTagTaken(sent.key, nfcClock(), result.doc),
+        sent.epoch,
+      );
+      if (isPending) dropPendingNfcTag();
+      return;
+    }
+    // 그 밖의 답은 마지막 차수의 답만 본다(늦게 온 앞 차수의 「아직」이 뒤 차수의 「받음」을 지우지 않게).
+    if (result.attempt !== sent.attempt) return;
+    sentNfcTagsRef.current.delete(result.id);
+    if (!isPending) {
+      // 넘어가지 않았다고 확정 → 붙여 둔 링크를 연다(온 지 30초가 지났거나 바깥 페이지면 버림).
+      // 답이 늦게 왔어도 「아직」·「버림」은 그 문서가 넘기지 않았다는 확정 답이므로 연다.
+      if (sent.link) openHeldNfcLink(sent.link);
+      return;
+    }
+    if (result.status === "notready") {
+      // 웹이 답했다(아직 리스너 전) → 곧 다시 넣는다.
+      pending.sentAt = 0;
+      if (pendingNfcTimerRef.current) clearTimeout(pendingNfcTimerRef.current);
+      pendingNfcTimerRef.current = setTimeout(attemptNfcTag, NFC_TAG_RETRY_MS);
+      return;
+    }
+    releasePendingNfcTag();
+  };
+  /**
+   * 읽은 스티커('tag')를 웹에 넘긴다. 읽기 모드로 읽은 스티커는 링크가 따로 오지 않으므로,
+   * 웹이 아직 받을 수 없으면(처음 로딩·다시 띄우는 중·페이지 이동 중) 잠깐 들고 있다가 받을 수 있게 되면 넘긴다.
+   */
+  const sendNfcTag = (event: GoscaNfcEvent) => {
+    const key = nfcLinkToken(event.url) ?? `raw:${event.url ?? ""}`;
+    const now = nfcClock();
+    const current = pendingNfcTagRef.current;
+    if (current?.key === key) {
+      // 같은 스티커를 이미 들고 있으면 하나만 넘기되, 다시 댄 때부터 10초를 다시 센다.
+      // 처음 읽은 때부터 30초가 지났으면 이번을 새로 댄 것으로 본다(30초 상한도 새로 셈).
+      current.at = now;
+      if (now - current.firstReadAt > NFC_TAG_MAX_HOLD_MS)
+        current.firstReadAt = now;
+      return;
+    }
+    // 다른 스티커를 읽었다 → 마지막으로 댄 이 스티커가 이긴다(링크로 열 때와 같음). 들고 있던 것은 버리고,
+    // 다른 스티커의 넣기 기록에 붙여 둔 링크도 버린다(열면 웹뷰를 새로 띄워 이 스티커가 앞 스티커 화면에 넘어가거나,
+    // 늦은 「아직」 답으로 열려 이 스티커를 버리고 앞 스티커가 처리됨).
+    dropPendingNfcTag();
+    for (const entry of sentNfcTagsRef.current.values()) {
+      if (entry.key !== key) entry.link = null;
+    }
+    // 같은 스티커의 넣기가 답을 기다리는 중이면(넘어갔을 수도 있음) 그 번호와 붙여 둔 링크를 이어 쓴다
+    // → 새 번호로 또 넘기거나 붙여 둔 링크가 따로 열려 두 번 처리되지 않게(같은 번호는 웹이 한 번만 넘김).
+    // 문열기 버튼을 누른 뒤에는 앞 차수의 번호를 이어 쓰지 않는다(넘김으로 적힌 옛 번호면 웹이 「받음」만 답해 버튼 흐름이 멈춤).
+    const epoch = nfcScanEpochRef.current;
+    const id = awaitingNfcTagId(key, now, epoch);
+    const last = id ? sentNfcTagsRef.current.get(id) : undefined;
+    if (!last) {
+      // 새 번호로 넘긴다 → 앞 차수의 같은 스티커 기록에 붙은 링크는 버린다
+      // (앞 것이 넘어갔는지 모르는 채 이번 것과 따로 열리면 두 번 처리될 수 있음).
+      for (const entry of sentNfcTagsRef.current.values()) {
+        if (entry.key === key) entry.link = null;
+      }
+    }
+    pendingNfcTagRef.current = {
+      event,
+      key,
+      at: now,
+      firstReadAt: now,
+      id: id && last ? id : makeNfcTagId(),
+      sentAt: 0,
+      attempt: last ? last.attempt : 0,
+      link: last?.link ?? null,
+      epoch,
+    };
+    if (last) last.link = null;
+    attemptNfcTag();
+  };
   useEffect(() => {
     return subscribeGoscaNfc((event) => {
       // 입실 토큰이 든 태그는 회원 웹에만 넣는다(결제 PG 같은 바깥 페이지가 떠 있으면 버림)
       if (!isOwnWebUrl(currentUriRef.current || url, url)) return;
+      if (event.action === "tag") {
+        sendNfcTag(event);
+        return;
+      }
       // scan-unsupported·scan-dismissed 도 넘긴다 → 웹이 20초 기다리지 않고 바로 안내한다.
       injectNfcToWeb(webviewRef.current, event);
     });
+    // 넣기 함수들은 ref·고정값만 쓴다(처음 그린 것으로 충분).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const devicePushTokenRef = useRef<string | null>(null);
   /** 푸시 누름 → 웹 GOSCA_PUSH_OPEN. 웹이 뜨기 전 누름은 들고 있다가 onLoadEnd 뒤에 보낸다. */
@@ -330,6 +739,12 @@ export default function App() {
     key: 0,
     uri: url,
   }));
+  useEffect(() => {
+    // 새 웹뷰가 붙었다 → 미뤄 둔 스티커 넣기를 이어 간다.
+    nfcWebViewSwapRef.current = false;
+    if (pendingNfcTagRef.current) attemptNfcTag();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [webViewSession.key]);
   const [bootSplash, setBootSplash] = useState(true);
   const reloadFreshWeb = useCallback(() => {
     // 결제(PG·카드사) 같은 바깥 화면은 다시 열면 결제가 깨진다 → 우리 웹 주소만 그대로, 아니면 시작 주소로.
@@ -337,6 +752,7 @@ export default function App() {
     currentUriRef.current = next;
     pageShownRef.current = false;
     setBootSplash(true);
+    nfcWebViewSwapRef.current = true;
     setWebViewSession((prev) => ({ key: prev.key + 1, uri: next }));
   }, []);
   useEffect(() => {
@@ -348,29 +764,41 @@ export default function App() {
       currentUriRef.current = next;
       pageShownRef.current = false;
       setBootSplash(true);
+      nfcWebViewSwapRef.current = true;
       setWebViewSession((prev) => ({ key: prev.key + 1, uri: next }));
     };
-    let recentNfcLink: RecentNfcLink = null;
-    const openNfcLink = (incoming: string | null) => {
+    /** viaTag: 'tag' 에 합쳐 두었던 링크를 그 'tag' 가 받지 못하고 끝나 여는 것(다시 합치지 않고 새로 띄움) */
+    const openNfcLink = (incoming: string | null, viaTag = false) => {
       const token = nfcLinkToken(incoming);
-      if (!token) return;
-      // 같은 스티커 링크가 곧 다시 오면(처음 실행 때 두 번 옴 등) 무시한다 → 입실·퇴실이 뒤집히지 않게.
-      const accepted = acceptNfcLink(recentNfcLink, token, Date.now());
-      if (!accepted) return;
-      recentNfcLink = accepted;
-      const path = `/nfc/${encodeURIComponent(token)}`;
-      // 링크는 언제나 입실 화면(NfcEnterPage)으로 연다. 로그인이 필요하면 그 화면이 로그인 뒤 돌아오게 한다.
-      // 우리 웹이 떠 있으면 그 화면에서 옮기고, 결제 PG 같은 바깥 화면이면 우리 웹을 새로 연다.
+      if (!token || !incoming) return;
+      // 같은 스티커를 회원 웹에 'tag' 로 넘기는 중이면 그 'tag' 에 합친다(따로 열면 두 번 처리될 수 있음).
       if (
-        pageShownRef.current &&
-        webviewRef.current &&
-        isMemberWebPage(currentUriRef.current, url)
-      ) {
-        webviewRef.current.injectJavaScript(
-          `(function(){try{location.assign(${JSON.stringify(path)});}catch(e){}})();true;`,
-        );
+        !viaTag &&
+        isOwnWebUrl(currentUriRef.current || url, url) &&
+        mergeLinkIntoNfcTag(token, incoming)
+      )
+        return;
+      // 합치지 못했는데(바깥 페이지가 떠 있음, 또는 문열기 버튼 앞 차수의 넣기) 같은 스티커의 넣기가 답을 기다리는 중이면
+      // (넘어갔을 수도 있음) 열지 않고 알린다(따로 열면 두 번 처리될 수 있고, 결제 화면도 덮지 않게).
+      if (!viaTag && awaitingNfcTagId(token, nfcClock())) {
+        noticeUncertainNfcTag();
         return;
       }
+      // 같은 스티커 링크가 곧 다시 오면(처음 실행 때 두 번 옴, 'tag' 로 처리한 직후 등) 무시한다 → 입실·퇴실이 뒤집히지 않게.
+      const accepted = acceptNfcLink(recentNfcLink(token), token, nfcClock());
+      if (!accepted) return;
+      rememberNfcLink(accepted, nfcScanEpochRef.current);
+      // 이 링크가 마지막으로 댄 스티커다 → 들고 있던 'tag' 는 같은 스티커든 다른 스티커든 버린다.
+      // - 같은 스티커: 바깥 페이지(결제 PG 등)라 넘기지 못하고 들고 있던 것(그 페이지에는 넘기지 않음).
+      // - 다른 스티커: 새로 띄운 /nfc/<이번> 문서에 넘어가면 입실 화면이 앞 스티커로 옮겨 간다.
+      // 다른 넣기 기록에 붙여 둔 링크도 버린다(옛 문서의 늦은 「아직」 답으로 열리면 이번 화면을 덮음).
+      if (pendingNfcTagRef.current) dropPendingNfcTag();
+      for (const entry of sentNfcTagsRef.current.values()) entry.link = null;
+      const path = `/nfc/${encodeURIComponent(token)}`;
+      // 링크는 언제나 입실 화면(NfcEnterPage)으로 연다. 로그인이 필요하면 그 화면이 로그인 뒤 돌아오게 한다.
+      // 웹뷰를 언제나 새로 띄워 연다(결제 PG 같은 바깥 화면이면 우리 웹을 새로 염). 화면 안 이동(location.assign)은 쓰지 않는다
+      // → 이동하는 사이 읽힌 다른 스티커 'tag' 가 곧 사라질 옛 문서에 넣어져 「받음」으로 굳은 채 요청이 끊기지 않게
+      // (새로 띄우는 동안은 nfcWebViewSwapRef 가 넣기를 막음). 'tag' 쪽에서 넘겨받은 링크(viaTag)도 같다.
       remountTo(`${ownWebOrigin(currentUriRef.current, url)}${path}`);
     };
     /** 라이브 액티비티를 누르면 `<scheme>://live?pstore=` → 웹 이용 현황(약속 8-3) */
@@ -383,6 +811,7 @@ export default function App() {
       pushOpenQueueRef.current?.push({ type: LIVE_PRESS_TYPE, pstore });
       return true;
     };
+    openNfcLinkRef.current = (incoming: string) => openNfcLink(incoming, true);
     const openLink = (incoming: string | null) => {
       if (openLiveLink(incoming)) return;
       openNfcLink(incoming);
@@ -396,6 +825,8 @@ export default function App() {
       openLink(incoming),
     );
     return () => sub.remove();
+    // 스티커 넘기기 함수들은 ref·고정값만 쓴다(처음 그린 것으로 충분).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [showAdMobBanner, setShowAdMobBanner] = useState(false);
   const nativeAdRef = useRef<NativeAdController>(null);
@@ -458,6 +889,7 @@ export default function App() {
       const nextUri = pickReloadBase(currentUriRef.current, url);
       currentUriRef.current = nextUri;
       console.warn("[gosca] remount webview", reason, nextUri);
+      nfcWebViewSwapRef.current = true;
       setWebViewSession((prev) => ({ key: prev.key + 1, uri: nextUri }));
     },
     [clearRecoveryTimer, placeNativeAd, url],
@@ -971,11 +1403,28 @@ export default function App() {
               // 열쇠 없이 받은 것을 웹이 열쇠를 실어 다시 보낸 경우(같은 msgId)는 한 번만 실행한다.
               if (!firstWebMessage((parsed as { msgId?: unknown }).msgId))
                 return;
+              const nfcTagResult = parseNfcTagResult(
+                parsed as Record<string, unknown>,
+              );
+              if (nfcTagResult) {
+                onNfcTagResult(nfcTagResult);
+                return;
+              }
               if (
                 handleNfcWebMessage(parsed, {
                   ensure: ensureNfcEnabled,
                   release: releaseNfc,
                   scan: () => {
+                    // 문열기 버튼: 사용자가 지금 읽으려는 것 → 방금 처리한 스티커라도 이번 읽기는 보낸다.
+                    // 버튼 차수를 올린다: 이 뒤에 읽은 'tag' 는 앞 차수의 최근 기록으로 거르지 않고, 앞 차수의 답 기다리는
+                    // 번호를 이어 쓰지 않고 새 번호로 넘긴다(넘김으로 적힌 옛 번호면 웹이 「받음」만 답해 버튼 흐름이 멈춤).
+                    // 최근 기록·넣기 기록은 지우지 않는다 → 링크 거르기(10초)는 그대로이고, 늦게 온 「받음」도 기록된다.
+                    // 들고 있던 것과 합쳐 둔 링크는 버린다: 사용자가 지금 다시 대려는 것이고, 링크를 열면 웹뷰를 새로 띄워
+                    // 버튼 흐름(웹의 20초 기다림)이 끊긴다. 넣기 기록에 붙여 둔 링크도 같은 까닭으로 버린다(기록은 남김).
+                    dropPendingNfcTag();
+                    for (const entry of sentNfcTagsRef.current.values())
+                      entry.link = null;
+                    nfcScanEpochRef.current += 1;
                     if (!prepareNfcScan()) {
                       // 이 빌드에 읽기 모듈이 없다(안드로이드 EAS 빌드 등) → 웹이 기다리지 않게 바로 알린다.
                       injectNfcToWeb(webviewRef.current, {
@@ -1011,6 +1460,8 @@ export default function App() {
                   Platform.OS === "ios" ? (event.nativeEvent.url ?? "") : "",
                 );
                 liveTokenRelayRef.current?.webReady();
+                // 들고 있던 스티커가 있으면 바로 넣어 본다(받을 수 있는지는 넣는 스크립트가 봄).
+                if (!pendingNfcTagRef.current?.sentAt) attemptNfcTag();
                 return;
               }
               if (parsed.type === "GOSCA_LIVE_SYNC") {
@@ -1308,6 +1759,8 @@ export default function App() {
             }
             pushOpenQueueRef.current?.webLoaded(loadedOwnWeb, loadedUrl);
             liveTokenRelayRef.current?.webLoaded(loadedOwnWeb);
+            if (loadedOwnWeb && !pendingNfcTagRef.current?.sentAt)
+              attemptNfcTag();
           }}
         />
         {/* adMobReady 시점에 preload, 완료 화면 메시지로 visible만 켠다 */}

@@ -1,0 +1,10 @@
+{
+  "name": "gosca-nfc-android",
+  "version": "1.0.0",
+  "description": "Android NFC sticker reader for the GOSCA app (reader mode, NDEF intents, sticker write).",
+  "main": "index.ts",
+  "license": "UNLICENSED",
+  "peerDependencies": {
+    "expo": "*"
+  }
+}
