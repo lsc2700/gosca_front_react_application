@@ -108,6 +108,7 @@ import {
   acceptWebMessage,
   APP_MSG_KEY,
   appMsgKeyScript,
+  noteKeyedWebMessage,
 } from "./utils/webMessageGate";
 import {
   ensureNfcEnabled,
@@ -954,6 +955,7 @@ export default function App() {
                 )
               )
                 return;
+              noteKeyedWebMessage((parsed as { msgKey?: unknown }).msgKey);
               if (
                 handleNfcWebMessage(parsed, {
                   ensure: ensureNfcEnabled,
@@ -1005,11 +1007,16 @@ export default function App() {
               }
               if (parsed.type === "GOSCA_LIVE_OWNER") {
                 // 로그인: 앞 사용자와 다르면 카드를 닫는다
-                void setLiveOwner((parsed as { uid?: unknown }).uid);
+                void setLiveOwner((parsed as { uid?: unknown }).uid).then(
+                  (cleared) => {
+                    if (cleared) liveTokenRelayRef.current?.dropActivityToken();
+                  },
+                );
                 return;
               }
               if (parsed.type === "GOSCA_LIVE_CLEAR") {
                 // 로그아웃·다른 계정 로그인: 앞 사용자의 이용 현황 카드를 닫는다
+                liveTokenRelayRef.current?.dropActivityToken();
                 void clearAllLive();
                 return;
               }

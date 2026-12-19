@@ -16,8 +16,9 @@ const OWN_WEB_ONLY_TYPES = new Set([
 ]);
 
 /**
- * 앱 기능을 부르는 예전 메시지(위치·스토어 열기·영수증 공유·알림 권한·FCM 토큰·광고). 열쇠는 요구하지 않고(옛 웹 호환)
- * 보낸 주소를 알면 회원 웹일 때만 받는다(아이폰은 iframe 주소까지 가림).
+ * 앱 기능을 부르는 예전 메시지(위치·스토어 열기·영수증 공유·알림 권한·FCM 토큰·광고).
+ * 보낸 주소는 최상위 문서 주소라(아이폰·안드로이드 모두) iframe 을 가리지 못한다 → 새 웹은 열쇠를 싣는다.
+ * 열쇠가 있으면 맞아야 받고, 없으면 옛 웹(이 실행에서 아직 열쇠를 실은 메시지를 보낸 적 없음)일 때만 받는다.
  */
 const OWN_WEB_SENDER_TYPES = new Set([
   "getLocation",
@@ -53,6 +54,22 @@ export function appMsgKeyScript(
   return `try { if (${JSON.stringify(hosts)}.indexOf(String(location.hostname).toLowerCase()) >= 0) { window.__GOSCA_APP_MSG_KEY__ = ${JSON.stringify(key)}; } } catch (e) {}`;
 }
 
+/** 이 실행에서 회원 웹이 맞는 열쇠를 실은 메시지를 보낸 적이 있는지(새 웹). 그 뒤로 앱 기능 메시지도 열쇠를 요구한다. */
+let webUsesKey = false;
+
+/** 맞는 열쇠를 실은 메시지를 받았다고 적는다 */
+export function noteKeyedWebMessage(
+  msgKey: unknown,
+  appKey: string = APP_MSG_KEY,
+): void {
+  if (msgKey === appKey) webUsesKey = true;
+}
+
+/** 시험용 */
+export function resetWebUsesKeyForTest(): void {
+  webUsesKey = false;
+}
+
 /** 이 메시지를 받을지. 보낸 페이지 주소를 모르면(일부 안드로이드 초기 시점) 주소 검사는 넘어간다. */
 export function acceptWebMessage(
   type: unknown,
@@ -63,7 +80,11 @@ export function acceptWebMessage(
 ): boolean {
   if (typeof type !== "string") return true;
   if (OWN_WEB_SENDER_TYPES.has(type)) {
-    return !senderUrl || isOwnWebUrl(senderUrl, startUrl);
+    if (senderUrl && !isOwnWebUrl(senderUrl, startUrl)) return false;
+    if (msgKey !== undefined && msgKey !== null && msgKey !== "") {
+      return msgKey === appKey;
+    }
+    return !webUsesKey;
   }
   if (!OWN_WEB_ONLY_TYPES.has(type)) return true;
   if (senderUrl && !isOwnWebUrl(senderUrl, startUrl)) return false;

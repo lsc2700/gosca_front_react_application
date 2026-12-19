@@ -203,15 +203,17 @@ export async function clearAllLive(): Promise<void> {
   });
 }
 
-/** 로그인(웹 GOSCA_LIVE_OWNER {uid}): 앞 주인과 다른 사람이면 카드를 닫는다. */
-export async function setLiveOwner(uid: unknown): Promise<void> {
-  await liveSerial(async () => {
+/** 로그인(웹 GOSCA_LIVE_OWNER {uid}): 앞 주인과 다르거나 로그아웃 상태였으면 카드를 닫는다. 닫았으면 true. */
+export async function setLiveOwner(uid: unknown): Promise<boolean> {
+  return liveSerial(async () => {
     try {
       const { next, clear } = ownerOnLogin(await loadOwner(), uid);
       await saveOwner(next);
       if (clear) await closeAllLiveNow();
+      return clear;
     } catch (e) {
       console.warn("[gosca] live owner failed", e);
+      return false;
     }
   });
 }

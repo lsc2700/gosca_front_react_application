@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { acceptWebMessage, appMsgKeyScript } from "./webMessageGate.ts";
+import {
+  acceptWebMessage,
+  appMsgKeyScript,
+  noteKeyedWebMessage,
+  resetWebUsesKeyForTest,
+} from "./webMessageGate.ts";
 
 const START = "https://apis.gosca.co.kr/login/gosca";
 const OWN = "https://apis.gosca.co.kr/storeMain/G/1";
@@ -58,4 +63,21 @@ test("열쇠 스크립트는 회원 웹 호스트에만 열쇠를 넣는다", ()
   assert.equal(run("apis.gosca.co.kr"), 'a"b');
   assert.equal(run("APIS.GOSCA.CO.KR"), 'a"b');
   assert.equal(run("pay.toss.im"), undefined);
+});
+
+test("앱 기능 메시지: 새 웹이 열쇠를 쓰기 시작하면 열쇠 없는 것(iframe 흉내)을 거절한다", () => {
+  resetWebUsesKeyForTest();
+  const legacy = (key?: string) =>
+    acceptWebMessage("GOSCA_SHARE_RECEIPT_IMAGE", OWN, START, key, KEY);
+  // 옛 웹: 열쇠 없이도 받는다
+  assert.equal(legacy(), true);
+  // 틀린 열쇠는 거절
+  assert.equal(legacy("guess"), false);
+  noteKeyedWebMessage("guess", KEY);
+  assert.equal(legacy(), true);
+  // 새 웹이 맞는 열쇠를 보냄
+  noteKeyedWebMessage(KEY, KEY);
+  assert.equal(legacy(KEY), true);
+  assert.equal(legacy(), false);
+  resetWebUsesKeyForTest();
 });

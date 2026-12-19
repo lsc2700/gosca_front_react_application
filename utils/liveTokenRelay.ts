@@ -29,6 +29,11 @@ export class LiveTokenRelay {
     this.flush();
   }
 
+  /** 로그아웃·주인 바뀜: 앞 사용자의 라이브 액티비티 토큰을 버린다(다음 사용자 계정에 올라가지 않게). */
+  dropActivityToken(): void {
+    delete this.tokens.ACTIVITY;
+  }
+
   webUnloaded(loadingOwnWeb = true): void {
     this.pageOwn = loadingOwnWeb;
     this.loaded = false;

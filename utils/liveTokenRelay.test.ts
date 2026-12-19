@@ -109,3 +109,15 @@ test("결제 PG 를 읽는 중 늦게 온 준비 신호로 토큰을 넣지 않�
   relay.webReady();
   assert.deepEqual(sent, []);
 });
+
+test("로그아웃 뒤에는 앞 사용자의 ACTIVITY 토큰을 다시 보내지 않는다", () => {
+  const { relay, sent } = make();
+  relay.setToken("ACTIVITY", "act-a");
+  relay.setToken("START", "start-1");
+  relay.webLoaded();
+  sent.length = 0;
+  relay.dropActivityToken();
+  relay.webUnloaded();
+  relay.webLoaded();
+  assert.deepEqual(sent, [{ kind: "START", token: "start-1" }]);
+});
