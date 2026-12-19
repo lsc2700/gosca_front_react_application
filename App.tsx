@@ -102,9 +102,9 @@ import {
   type RecentNfcLink,
 } from "./utils/nfcLink";
 import {
-  acceptWebMessage,
   APP_MSG_KEY,
   appMsgKeyScript,
+  WebMessageGate,
 } from "./utils/webMessageGate";
 import {
   ensureNfcEnabled,
@@ -261,6 +261,21 @@ export default function App() {
     (href?: string | null) =>
       isOwnWebUrl(href || currentUriRef.current || url, url),
     [],
+  );
+  /** 회원 웹 전용 메시지 확인(페이지별 앱 열쇠) */
+  const webMessageGateRef = useRef(new WebMessageGate(url));
+  /**
+   * 앱 열쇠를 회원 웹 최상위 문서에 넣는다. 안드로이드는 문서 시작 스크립트가 새 문서보다 먼저 돈다는 보장이 없어
+   * 화면이 그려질 때와 로드가 끝날 때 한 번 더 넣는다.
+   */
+  const injectAppMsgKey = useCallback(
+    (href?: string | null) => {
+      if (!isOwnPage(href)) return;
+      webviewRef.current?.injectJavaScript(
+        `(function(){${appMsgKeyScript(APP_MSG_KEY)}})();true;`,
+      );
+    },
+    [isOwnPage],
   );
   /** FCM 토큰은 회원 웹이 떠 있을 때만 넣는다(결제 PG 등 바깥 페이지 제외). 회원 웹이 다시 뜨면 onLoadEnd 가 넣는다. */
   const injectFcmToOwnWeb = useCallback(
@@ -899,10 +914,9 @@ export default function App() {
               }
               // 회원 웹 전용 메시지를 결제 PG 같은 바깥 페이지가 보냈으면 무시한다.
               if (
-                !acceptWebMessage(
+                !webMessageGateRef.current.accept(
                   parsed.type,
                   event.nativeEvent.url,
-                  url,
                   (parsed as { msgKey?: unknown }).msgKey,
                 )
               )
@@ -1115,6 +1129,7 @@ export default function App() {
           }}
           onLoadStart={({ nativeEvent }) => {
             const loadingOwnWeb = isOwnPage(nativeEvent.url);
+            webMessageGateRef.current.reset();
             // 안드로이드 웹뷰는 화면 안 이동(pushState)에도 onLoadStart 를 보내고 onLoadEnd 는 보내지 않아 대기열이 멈춘다.
             // 회원 웹(webReadyResend, 2026-12-19 운영)이 화면 안 이동 뒤·앱 복귀 때 GOSCA_WEB_READY 를 다시 보내 풀어 준다.
             liveTokenRelayRef.current?.webUnloaded(loadingOwnWeb);
@@ -1128,6 +1143,7 @@ export default function App() {
           }}
           onLoadProgress={({ nativeEvent }) => {
             if (!hasWebViewPainted(nativeEvent.progress)) return;
+            injectAppMsgKey(nativeEvent.url);
             pageShownRef.current = true;
             clearRecoveryTimer();
             // 화면이 그려졌으면 광고가 로딩 완료를 붙잡아도 가림막을 내린다.
@@ -1193,6 +1209,7 @@ export default function App() {
             const loadedUrl = event.nativeEvent.url || currentUriRef.current;
             const loadedOwnWeb = isOwnPage(loadedUrl);
             if (loadedOwnWeb) {
+              injectAppMsgKey(loadedUrl);
               injectNativeAppMetaIntoWebView(webviewRef.current, nativeAppMeta);
               injectNativeFcmIntoWebView(
                 webviewRef.current,
