@@ -239,9 +239,6 @@ export default function App() {
     uri: url,
   }));
   const [bootSplash, setBootSplash] = useState(true);
-  /** 지금 웹뷰 세션(렌더마다 맞춤). 링크로 새로 띄울지 정할 때 본다. */
-  const webViewSessionRef = useRef(webViewSession);
-  webViewSessionRef.current = webViewSession;
   const reloadFreshWeb = useCallback(() => {
     // 결제(PG·카드사) 같은 바깥 화면은 다시 열면 결제가 깨진다 → 우리 웹 주소만 그대로, 아니면 시작 주소로.
     const next = withReloadToken(pickReloadBase(currentUriRef.current, url));
@@ -253,8 +250,10 @@ export default function App() {
   useEffect(() => {
     /** 링크로 웹뷰를 새로 띄운다. 새 페이지이므로 로드 감시·가림막을 처음부터 다시 켠다(같은 주소면 그대로). */
     const remountTo = (next: string) => {
+      // 지금 이미 그 주소를 열고 있으면(처음 실행 때 getInitialURL·url 이벤트가 같은 링크를 두 번 줌) 그대로 둔다.
+      // 세션을 처음 연 주소가 아니라 지금 화면 주소와 비교한다(그 뒤 다른 화면·결제 PG 로 옮겼을 수 있음).
+      if (currentUriRef.current === next) return;
       currentUriRef.current = next;
-      if (webViewSessionRef.current.uri === next) return;
       pageShownRef.current = false;
       setBootSplash(true);
       setWebViewSession((prev) => ({ key: prev.key + 1, uri: next }));
@@ -364,7 +363,9 @@ export default function App() {
       pageShownRef.current = false;
       setBootSplash(true);
       recoveringRef.current = true;
-      const nextUri = currentUriRef.current || url;
+      // 입실 화면(/nfc/…)·서버 API·바깥 화면은 다시 열면 요청이 또 나가거나 깨지므로 시작 주소로(pickReloadBase).
+      const nextUri = pickReloadBase(currentUriRef.current, url);
+      currentUriRef.current = nextUri;
       console.warn("[gosca] remount webview", reason, nextUri);
       setWebViewSession((prev) => ({ key: prev.key + 1, uri: nextUri }));
     },

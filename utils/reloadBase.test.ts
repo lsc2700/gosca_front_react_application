@@ -20,6 +20,13 @@ test("결제·바깥 주소나 빈 값은 시작 주소로", () => {
   assert.equal(pickReloadBase("https://apis.gosca.co.kr/api/kis/result", START), START);
   assert.equal(pickReloadBase("https://apis.gosca.co.kr/api", START), START);
   assert.equal(pickReloadBase("https://apis.gosca.co.kr/apiary", START), "https://apis.gosca.co.kr/apiary");
+  // 회원 웹이 아닌 고스카 서브도메인(결제·홈페이지)은 바깥 화면
+  assert.equal(pickReloadBase("https://acapay.gosca.co.kr/pay/1", START), START);
+  assert.equal(pickReloadBase("https://www.gosca.co.kr/login", START), START);
+  assert.equal(isOwnWebUrl("https://acapay.gosca.co.kr/pay/1", START), false);
+  // 스티커 입실 화면은 다시 열지 않는다(입실 요청이 또 나감). 등록 화면은 그대로
+  assert.equal(pickReloadBase("https://apis.gosca.co.kr/nfc/T1", START), START);
+  assert.equal(pickReloadBase("https://apis.gosca.co.kr/nfc/register/G", START), "https://apis.gosca.co.kr/nfc/register/G");
 });
 
 test("새로고침 표시는 하나만 붙고 쿼리·해시·경로를 그대로 둔다", () => {

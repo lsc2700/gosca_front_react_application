@@ -1,8 +1,11 @@
 /**
  * 새로고침(아이폰 위 띠·GOSCA_HARD_RELOAD)으로 다시 열 주소.
- * 우리 웹(시작 주소와 같은 호스트, gosca.co.kr·gosca-1.co.kr 아래)이면 지금 주소, 아니면 시작 주소.
+ * 우리 회원 웹(시작 주소와 같은 호스트, apis.gosca.co.kr·apis.gosca-1.co.kr)이면 지금 주소, 아니면 시작 주소.
+ * www·acapay 같은 다른 고스카 서브도메인은 회원 웹이 아니라(NFC 시트·회원 화면 없음) 바깥 화면으로 본다.
  * 결제 중 PG·카드사 화면을 GET 으로 다시 열어 결제가 깨지는 일을 막는다(2026-12-19).
  */
+const MEMBER_WEB_HOSTS = ["apis.gosca.co.kr", "apis.gosca-1.co.kr"];
+
 export function isOwnWebUrl(href: string, startUrl: string): boolean {
   try {
     const host = new URL(href).hostname.toLowerCase();
@@ -13,7 +16,7 @@ export function isOwnWebUrl(href: string, startUrl: string): boolean {
       /* 시작 주소를 못 읽으면 도메인으로만 본다 */
     }
     if (startHost && host === startHost) return true;
-    return ["gosca.co.kr", "gosca-1.co.kr"].some((d) => host === d || host.endsWith(`.${d}`));
+    return MEMBER_WEB_HOSTS.includes(host);
   } catch {
     return false;
   }
@@ -25,7 +28,10 @@ export function isOwnWebUrl(href: string, startUrl: string): boolean {
  */
 function isReloadablePage(href: string): boolean {
   try {
-    return !/^\/api(\/|$)/i.test(new URL(href).pathname);
+    const path = new URL(href).pathname;
+    // 스티커 입실 화면(/nfc/{token})은 다시 열면 입실 요청이 또 나가 입실·퇴실이 뒤집힐 수 있다(등록 화면은 괜찮음).
+    if (/^\/nfc\//i.test(path) && !/^\/nfc\/register(\/|$)/i.test(path)) return false;
+    return !/^\/api(\/|$)/i.test(path);
   } catch {
     return false;
   }
