@@ -1020,8 +1020,12 @@ export default function App() {
                 void setLiveOwner(owner.uid, {
                   keepCard: owner.keepCard === true,
                 }).then(
-                  (drop) => relay?.releaseActivity(drop),
-                  () => relay?.releaseActivity(false),
+                  (drop) =>
+                    relay?.releaseActivity(
+                      drop,
+                      owner.uid == null ? "" : String(owner.uid),
+                    ),
+                  () => relay?.releaseActivity(true, ""),
                 );
                 return;
               }

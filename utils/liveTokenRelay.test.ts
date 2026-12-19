@@ -54,7 +54,7 @@ test("웹 준비 전 토큰 갱신은 들고 있다가 준비되면 보낸다", 
   assert.deepEqual(sent, [{ kind: "DEVICE", token: "fcm-1" }]);
 });
 
-test("아이폰 START/ACTIVITY 토큰은 지금처럼 웹 로드 뒤·준비 때 보낸다", () => {
+test("아이폰 START 는 웹 로드 뒤·준비 때 보내고, ACTIVITY 는 주인을 판정한 뒤 그 주인과 함께 보낸다", () => {
   const { relay, sent } = make();
   relay.setToken("START", "s1");
   assert.equal(sent.length, 0);
@@ -62,11 +62,20 @@ test("아이폰 START/ACTIVITY 토큰은 지금처럼 웹 로드 뒤·준비 때
   assert.deepEqual(sent, [{ kind: "START", token: "s1" }]);
   relay.setToken("ACTIVITY", "a1");
   relay.webReady();
+  // 주인 판정 전에는 ACTIVITY 를 넣지 않는다
   assert.deepEqual(sent.slice(1), [
     { kind: "START", token: "s1" },
-    { kind: "ACTIVITY", token: "a1" },
     { kind: "START", token: "s1" },
-    { kind: "ACTIVITY", token: "a1" },
+  ]);
+  sent.length = 0;
+  relay.holdActivity();
+  relay.releaseActivity(false, "G:7");
+  relay.webReady();
+  assert.deepEqual(sent, [
+    { kind: "START", token: "s1" },
+    { kind: "ACTIVITY", token: "a1", owner: "G:7" },
+    { kind: "START", token: "s1" },
+    { kind: "ACTIVITY", token: "a1", owner: "G:7" },
   ]);
 });
 
@@ -112,6 +121,7 @@ test("결제 PG 를 읽는 중 늦게 온 준비 신호로 토큰을 넣지 않�
 
 test("로그아웃 뒤에는 앞 사용자의 ACTIVITY 토큰을 다시 보내지 않는다", () => {
   const { relay, sent } = make();
+  relay.releaseActivity(false, "G:1");
   relay.setToken("ACTIVITY", "act-a");
   relay.setToken("START", "start-1");
   relay.webLoaded();
@@ -134,7 +144,7 @@ test("주인 판정 중에는 ACTIVITY 를 보내지 않고, 주인이 바뀌면
     sent.filter((d) => d.kind === "ACTIVITY"),
     [],
   );
-  relay.releaseActivity(true); // 다른 사람
+  relay.releaseActivity(true, "G:2"); // 다른 사람
   relay.webReady();
   assert.deepEqual(
     sent.filter((d) => d.kind === "ACTIVITY"),
@@ -149,9 +159,21 @@ test("주인 판정 중에는 ACTIVITY 를 보내지 않고, 주인이 바뀌면
     sent.filter((d) => d.kind === "ACTIVITY"),
     [],
   );
-  relay.releaseActivity(false); // 같은 사람
+  relay.releaseActivity(false, "G:2"); // 같은 사람
   assert.deepEqual(
     sent.filter((d) => d.kind === "ACTIVITY"),
-    [{ kind: "ACTIVITY", token: "act-B" }],
+    [{ kind: "ACTIVITY", token: "act-B", owner: "G:2" }],
+  );
+});
+
+test("로그아웃(dropActivityToken) 뒤 새 ACTIVITY 가 와도 다시 주인을 판정할 때까지 보내지 않는다", () => {
+  const { relay, sent } = make();
+  relay.webLoaded();
+  relay.releaseActivity(false, "G:1");
+  relay.dropActivityToken();
+  relay.setToken("ACTIVITY", "push-to-start-A");
+  assert.deepEqual(
+    sent.filter((d) => d.kind === "ACTIVITY"),
+    [],
   );
 });
