@@ -96,8 +96,11 @@ export class PushOpenQueue {
   private unacked: Sent[] = [];
   private loaded = false;
   private acked = false;
-  /** 페이지를 읽는 중에 READY 를 받았는지(앞 페이지 것일 수도, 새 페이지가 일찍 보낸 것일 수도). */
-  private readyWhileLoading = false;
+  /**
+   * 지금 페이지의 로드가 끝났는지(onLoadEnd). 끝나기 전에 온 READY 는 앞 페이지가 늦게 보낸 것일 수 있어
+   * 받음 확정에 쓰지 않고, 그동안 보낸 것은 early 로 두었다가 로드가 끝나면 한 번 더 보낸다.
+   */
+  private loadEnded = false;
 
   private readonly send: (data: PushData) => void;
   private readonly now: () => number;
@@ -139,8 +142,8 @@ export class PushOpenQueue {
           .filter((item) => now - item.sentAt <= RESEND_WINDOW_MS)
           .map((item): Held => ({ data: item.data, firstSentAt: item.sentAt }));
     this.loaded = false;
+    this.loadEnded = false;
     this.acked = false;
-    this.readyWhileLoading = false;
     this.unacked = [];
     if (back.length > 0) {
       this.waiting = [...back, ...this.waiting].slice(-MAX_HELD);
@@ -150,17 +153,13 @@ export class PushOpenQueue {
   /** 웹뷰 로드가 끝났다(onLoadEnd). 읽는 중에 보낸 것을 한 번 더, 들고 있던 것을 보낸다. */
   webLoaded(): void {
     this.loaded = true;
+    this.loadEnded = true;
     const now = this.now();
+    // 받음 확정은 하지 않는다(unacked 에 남겨 로드 뒤 첫 READY·다음 이동 때 다시 보냄).
     for (const item of this.unacked) {
       if (!item.early) continue;
       item.early = false;
       if (now - item.sentAt <= RESEND_WINDOW_MS) this.send(item.data);
-    }
-    if (this.readyWhileLoading) {
-      // 읽는 중 READY 를 보낸 페이지가 다 떴고 그 페이지에 다시 보냈다 → 받은 것으로 본다.
-      this.readyWhileLoading = false;
-      this.acked = true;
-      this.unacked = [];
     }
     this.flushWaiting();
   }
@@ -168,18 +167,12 @@ export class PushOpenQueue {
   /** 웹이 `GOSCA_WEB_READY` 를 보냈다. 그 전에 보낸 것을 한 번 더 보낸다. */
   webReady(): void {
     const now = this.now();
-    if (!this.loaded) {
-      // 새 페이지를 읽기 시작한 뒤(onLoadStart) 온 READY 는 앞 페이지가 늦게 보낸 것일 수 있다.
-      // 보내되 받았다고 보지 않고(acked 그대로), 로드가 끝나면(webLoaded) 한 번 더 보낸다.
+    if (!this.loadEnded) {
+      // 새 페이지를 읽기 시작한 뒤(onLoadStart) onLoadEnd 전에 온 READY 는 앞 페이지가 늦게 보낸 것일 수 있다.
+      // 보내되 받았다고 보지 않고(acked 그대로, early 표시), 로드가 끝나면(webLoaded) 한 번 더 보낸다.
       // 안드로이드 화면 안 이동처럼 onLoadEnd 가 안 오는 경우에도 이것으로 대기열이 풀린다.
       this.loaded = true;
-      this.readyWhileLoading = true;
-      const items = this.waiting;
-      this.waiting = [];
-      for (const item of items) {
-        if (item.firstSentAt !== undefined && now - item.firstSentAt > RESEND_WINDOW_MS) continue;
-        this.deliver(item.data, item.firstSentAt ?? now, true);
-      }
+      this.flushWaiting();
       return;
     }
     this.loaded = true;
@@ -208,10 +201,11 @@ export class PushOpenQueue {
     }
   }
 
-  private deliver(data: PushData, sentAt: number, early = false): void {
+  private deliver(data: PushData, sentAt: number): void {
     this.send(data);
     if (!this.acked) {
-      this.unacked.push(early ? { data, sentAt, early } : { data, sentAt });
+      // 로드가 끝나기 전에 보낸 것은 읽는 중인 페이지에서 사라질 수 있어 로드가 끝나면 한 번 더 보낸다.
+      this.unacked.push(this.loadEnded ? { data, sentAt } : { data, sentAt, early: true });
       if (this.unacked.length > MAX_HELD) this.unacked.shift();
     }
   }

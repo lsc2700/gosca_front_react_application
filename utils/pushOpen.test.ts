@@ -159,8 +159,22 @@ test("새 페이지를 읽는 중 앞 페이지가 늦게 보낸 READY 에 넘�
   queue.webLoaded(); // B 로드 끝
   assert.equal(sent.length, 2);
   assert.deepEqual(sent[1], { type: "A", messageId: "1" });
-  // 그 뒤 다른 페이지로 옮겨도 다시 보내지 않는다(B 에서 받은 것으로 봄)
+  // 로드 끝만으로는 받음 확정을 하지 않는다 → 로드 뒤 B 의 READY 에 한 번 더 보내고 확정
+  queue.webReady();
+  assert.equal(sent.length, 3);
   queue.webUnloaded();
+  queue.webLoaded();
+  assert.equal(sent.length, 3);
+});
+
+test("읽는 중 READY 뒤 로드 전에 바로 보낸 누름도 로드가 끝나면 한 번 더 보낸다", () => {
+  const { queue, sent } = makeQueue();
+  queue.webLoaded();
+  queue.webReady();
+  queue.webUnloaded();
+  queue.webReady(); // 늦은 READY
+  queue.push({ type: "A", messageId: "1" }); // loaded 상태라 바로 보냄
+  assert.equal(sent.length, 1);
   queue.webLoaded();
   assert.equal(sent.length, 2);
 });
