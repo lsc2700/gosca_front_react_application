@@ -246,7 +246,8 @@ export function closedEnd(prev: StoredLive): StoredLive {
   const ended: StoredLive = { state: "END" };
   if (prev.pstore) ended.pstore = prev.pstore;
   if (prev.key) ended.key = prev.key;
-  if (prev.updatedAt) ended.updatedAt = prev.updatedAt;
+  // 마지막 상태와 같은 시각의 푸시 사본(늦게 온 중복)도 거절하도록 1초 뒤로 둔다(순서 검사는 시각이 같거나 늦으면 받음)
+  if (prev.updatedAt) ended.updatedAt = prev.updatedAt + 1;
   return ended;
 }
 

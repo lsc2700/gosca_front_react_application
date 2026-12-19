@@ -501,8 +501,18 @@ test("로그아웃으로 닫을 때 남기는 END 는 출처·받은 시각 없�
     state: "END",
     pstore: "개발공간",
     key: "seat:1",
-    updatedAt: 100,
+    updatedAt: 101,
   });
+  // 마지막 상태와 같은 시각의 늦은 푸시 사본은 거절한다
+  assert.equal(
+    decideLive(
+      ended,
+      { state: "IN_USE", pstore: "개발공간", key: "seat:1", updatedAt: 100 },
+      "push",
+      170,
+    ),
+    null,
+  );
   // 바로 뒤 웹 값(다음 이용)을 받는다(푸시 직후 웹 유예 규칙에 걸리지 않음)
   const next = decideLive(
     ended,
@@ -511,4 +521,17 @@ test("로그아웃으로 닫을 때 남기는 END 는 출처·받은 시각 없�
     160,
   );
   assert.equal(next?.state, "IN_USE");
+});
+
+test("아이폰: 끝났지만 화면에 남은 카드는 갱신 대상에서 빼고, 같은 지점이면 닫고 새로 연다", () => {
+  const mod = fs
+    .readFileSync("modules/gosca-live-activity/ios/GoscaLiveActivityModule.swift", "utf8")
+    .replace(/\r\n/g, "\n");
+  assert.ok(mod.includes("case .active, .stale:"));
+  assert.ok(mod.includes(".activities.filter { Self.isLive($0) }"));
+  const start = mod.slice(mod.indexOf("private func startOrUpdate"));
+  const liveAt = start.indexOf("same.first(where: { Self.isLive($0) })");
+  const endAt = start.indexOf("await ended.end(nil, dismissalPolicy: .immediate)");
+  const requestAt = start.indexOf("Activity.request(");
+  assert.ok(liveAt > 0 && endAt > liveAt && requestAt > endAt);
 });

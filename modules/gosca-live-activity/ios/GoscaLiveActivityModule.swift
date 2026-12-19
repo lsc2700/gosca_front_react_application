@@ -30,7 +30,8 @@ public class GoscaLiveActivityModule: Module {
     AsyncFunction("update") { (pstore: String?, state: [String: Any]) async throws -> Void in
       guard #available(iOS 16.2, *) else { return }
       let content = try Self.decodeState(state)
-      let all = Activity<GoscaUseAttributes>.activities
+      // 끝났지만 화면에 남은 카드(.ended·.dismissed)는 갱신해도 반영되지 않으므로 고르지 않는다
+      let all = Activity<GoscaUseAttributes>.activities.filter { Self.isLive($0) }
       let targets: [Activity<GoscaUseAttributes>]
       if let pstore, !pstore.isEmpty {
         targets = all.filter { $0.attributes.pstore == pstore }
@@ -65,9 +66,14 @@ public class GoscaLiveActivityModule: Module {
     let content = try Self.decodeState(raw)
     let activityContent = ActivityContent(state: content, staleDate: Self.staleDate(content))
     await Self.endAll(except: pstore)
-    if let current = Activity<GoscaUseAttributes>.activities.first(where: { $0.attributes.pstore == pstore }) {
+    let same = Activity<GoscaUseAttributes>.activities.filter { $0.attributes.pstore == pstore }
+    if let current = same.first(where: { Self.isLive($0) }) {
       await current.update(activityContent)
       return
+    }
+    // 서버가 끝낸 같은 지점 카드가 화면에 남아 있으면 바로 닫고 새 이용 카드를 연다(갱신은 끝난 카드에 반영되지 않음)
+    for ended in same {
+      await ended.end(nil, dismissalPolicy: .immediate)
     }
     guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
     let activity = try Activity.request(
@@ -76,6 +82,17 @@ public class GoscaLiveActivityModule: Module {
       pushType: .token
     )
     await watchActivityToken(activity)
+  }
+
+  /// 진행 중인 카드인지(.active·.stale). 끝났지만 화면에 남은 카드는 아니다.
+  @available(iOS 16.2, *)
+  private static func isLive(_ activity: Activity<GoscaUseAttributes>) -> Bool {
+    switch activity.activityState {
+    case .active, .stale:
+      return true
+    default:
+      return false
+    }
   }
 
   @available(iOS 16.2, *)
