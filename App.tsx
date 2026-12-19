@@ -1010,11 +1010,13 @@ export default function App() {
                 return;
               }
               if (parsed.type === "GOSCA_LIVE_OWNER") {
-                // 로그인: 앞 사용자와 다르면 카드를 닫는다
+                // 로그인: 앞 사용자와 다르면 카드를 닫는다.
+                // 판정이 끝날 때까지 ACTIVITY 토큰을 웹에 넣지 않는다(그 사이 앞 사람 토큰이 새 사람 계정으로 올라가지 않게).
+                const relay = liveTokenRelayRef.current;
+                relay?.holdActivity();
                 void setLiveOwner((parsed as { uid?: unknown }).uid).then(
-                  (cleared) => {
-                    if (cleared) liveTokenRelayRef.current?.dropActivityToken();
-                  },
+                  (cleared) => relay?.releaseActivity(cleared),
+                  () => relay?.releaseActivity(false),
                 );
                 return;
               }

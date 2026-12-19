@@ -30,6 +30,27 @@ const OWN_WEB_SENDER_TYPES = new Set([
   "GOSCA_ADMOB_NATIVE",
 ]);
 
+/**
+ * 옛 jQuery 지점 화면(gosca 저장소, www.gosca.co.kr). 회원 웹이 replaceToLegacyJqueryMain 으로 보내는 고스카 화면이다.
+ * 열쇠를 싣지 않고 결제 완료 화면의 광고 배너(gosca_adsense.js)만 부른다 → 이 화면이 최상위일 때는 광고 배너 메시지를 받는다.
+ */
+const LEGACY_STORE_HOSTS = new Set([
+  "www.gosca.co.kr",
+  "gosca.co.kr",
+  "www.gosca-1.co.kr",
+  "gosca-1.co.kr",
+]);
+const LEGACY_STORE_TYPES = new Set(["GOSCA_ADMOB_BANNER"]);
+
+function isLegacyStorePage(senderUrl: string | null | undefined): boolean {
+  if (!senderUrl) return false;
+  try {
+    return LEGACY_STORE_HOSTS.has(new URL(senderUrl).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 function makeKey(): string {
   let out = "";
   for (let i = 0; i < 4; i += 1) out += Math.random().toString(36).slice(2, 10);
@@ -104,6 +125,8 @@ export function acceptWebMessage(
 ): boolean {
   if (typeof type !== "string") return true;
   if (OWN_WEB_SENDER_TYPES.has(type)) {
+    if (LEGACY_STORE_TYPES.has(type) && isLegacyStorePage(senderUrl))
+      return true;
     if (senderUrl && !isOwnWebUrl(senderUrl, startUrl)) return false;
     if (msgKey !== undefined && msgKey !== null && msgKey !== "") {
       return msgKey === appKey;

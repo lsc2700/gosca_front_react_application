@@ -18,6 +18,8 @@ export class LiveTokenRelay {
   private ready = false;
   /** 지금 페이지(읽는 중 포함)가 회원 웹인지 */
   private pageOwn = true;
+  /** 주인 판정(GOSCA_LIVE_OWNER) 중인 수. 그동안 ACTIVITY 는 보내지 않는다(앞 사람 토큰이 새 사람으로 올라가지 않게). */
+  private activityHolds = 0;
 
   constructor(send: (detail: LiveTokenDetail) => void) {
     this.send = send;
@@ -32,6 +34,18 @@ export class LiveTokenRelay {
   /** 로그아웃·주인 바뀜: 앞 사용자의 라이브 액티비티 토큰을 버린다(다음 사용자 계정에 올라가지 않게). */
   dropActivityToken(): void {
     delete this.tokens.ACTIVITY;
+  }
+
+  /** 주인 알림을 받은 즉시 부른다. 판정(저장소 읽기·카드 닫기)이 끝날 때까지 ACTIVITY 를 웹에 넣지 않는다. */
+  holdActivity(): void {
+    this.activityHolds += 1;
+  }
+
+  /** 주인 판정 끝: 주인이 바뀌었으면(drop) 앞 사람 ACTIVITY 를 버리고, 아니면 들고 있던 것을 보낸다. */
+  releaseActivity(drop: boolean): void {
+    if (drop) delete this.tokens.ACTIVITY;
+    this.activityHolds = Math.max(0, this.activityHolds - 1);
+    this.flush();
   }
 
   webUnloaded(loadingOwnWeb = true): void {
@@ -58,6 +72,7 @@ export class LiveTokenRelay {
 
   private flush(): void {
     for (const kind of ["START", "ACTIVITY"] as const) {
+      if (kind === "ACTIVITY" && this.activityHolds > 0) continue;
       const token = this.tokens[kind];
       if (token && this.loaded) this.send({ kind, token });
     }

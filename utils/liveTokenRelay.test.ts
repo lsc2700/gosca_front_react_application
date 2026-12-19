@@ -121,3 +121,37 @@ test("로그아웃 뒤에는 앞 사용자의 ACTIVITY 토큰을 다시 보내�
   relay.webLoaded();
   assert.deepEqual(sent, [{ kind: "START", token: "start-1" }]);
 });
+
+test("주인 판정 중에는 ACTIVITY 를 보내지 않고, 주인이 바뀌면 버리고 같으면 보낸다", () => {
+  const { relay, sent } = make();
+  relay.webLoaded();
+  relay.setToken("ACTIVITY", "act-A");
+  sent.length = 0;
+  relay.holdActivity();
+  relay.webReady();
+  relay.setToken("START", "start-1");
+  assert.deepEqual(
+    sent.filter((d) => d.kind === "ACTIVITY"),
+    [],
+  );
+  relay.releaseActivity(true); // 다른 사람
+  relay.webReady();
+  assert.deepEqual(
+    sent.filter((d) => d.kind === "ACTIVITY"),
+    [],
+  );
+
+  relay.setToken("ACTIVITY", "act-B");
+  sent.length = 0;
+  relay.holdActivity();
+  relay.webReady();
+  assert.deepEqual(
+    sent.filter((d) => d.kind === "ACTIVITY"),
+    [],
+  );
+  relay.releaseActivity(false); // 같은 사람
+  assert.deepEqual(
+    sent.filter((d) => d.kind === "ACTIVITY"),
+    [{ kind: "ACTIVITY", token: "act-B" }],
+  );
+});

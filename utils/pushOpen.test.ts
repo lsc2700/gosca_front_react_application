@@ -10,6 +10,7 @@ import {
   normalizePushData,
   PushOpenQueue,
   RESEND_WINDOW_MS,
+  WAITING_MAX_AGE_MS,
   type PushData,
 } from "./pushOpen.ts";
 
@@ -327,4 +328,18 @@ test("결제 PG 를 읽는 중에 앞 회원 웹 페이지의 준비 신호가 �
   queue.webUnloaded(PAGE_A, true);
   queue.webLoaded(true, PAGE_A);
   assert.equal(sent.length, 1);
+});
+
+test("회원 웹이 아닌 화면에 오래 머문 동안 들고 있던 누름은 5분이 지나면 버린다(화면이 갑자기 옮겨지지 않게)", () => {
+  const { queue, sent, tick } = makeQueue();
+  queue.push({ type: "A", messageId: "old" });
+  tick(WAITING_MAX_AGE_MS + 1000);
+  queue.push({ type: "B", messageId: "new" });
+  tick(1000);
+  queue.webLoaded();
+  assert.deepEqual(
+    sent.map((d) => d.messageId),
+    ["new"],
+  );
+  assert.equal(queue.waitingCount, 0);
 });

@@ -85,8 +85,14 @@ export const RESEND_WINDOW_MS = 60_000;
 /** 웹이 누름을 받으면 보내는 확인(`{ type, key }`). key 는 앱이 누름마다 붙인 ackKey. */
 export const PUSH_OPEN_ACK = "GOSCA_PUSH_OPEN_ACK";
 const MAX_HELD = 10;
+/**
+ * 회원 웹이 아닌 화면(결제 PG 카드 인증·옛 지점 화면)에 있는 동안 들고 있는 누름의 기한.
+ * 카드 인증처럼 몇 분 걸리는 일은 기다리되, 한참 뒤 돌아왔을 때 옛 누름으로 화면이 갑자기 옮겨지지 않게 한다.
+ */
+export const WAITING_MAX_AGE_MS = 5 * 60_000;
 
-type Held = { data: PushData; ackKey: string };
+/** at: 누른 시각. 회원 웹이 아닌 화면(결제 PG·옛 지점 화면)에 오래 머문 뒤 옛 누름으로 화면이 갑자기 옮겨지지 않게 쓴다. */
+type Held = { data: PushData; ackKey: string; at: number };
 type Sent = Held & { firstSentAt: number };
 
 /**
@@ -140,7 +146,11 @@ export class PushOpenQueue {
     if (prev !== undefined && now - prev < ttl) return false;
     this.seen.set(key, now);
     this.seq += 1;
-    const held: Held = { data, ackKey: `${now.toString(36)}-${this.seq}` };
+    const held: Held = {
+      data,
+      ackKey: `${now.toString(36)}-${this.seq}`,
+      at: now,
+    };
     if (this.loaded) {
       this.deliver(held, now);
     } else {
@@ -231,11 +241,15 @@ export class PushOpenQueue {
       this.send({ ...item.data, ackKey: item.ackKey });
   }
 
+  /** 들고 있던 누름을 보낸다. 누른 지 5분(WAITING_MAX_AGE_MS)이 지난 것은 버린다. */
   private flushWaiting(): void {
     const items = this.waiting;
     this.waiting = [];
     const now = this.now();
-    for (const item of items) this.deliver(item, now);
+    for (const item of items) {
+      if (now - item.at > WAITING_MAX_AGE_MS) continue;
+      this.deliver(item, now);
+    }
   }
 
   private deliver(item: Held, now: number): void {
