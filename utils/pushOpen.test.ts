@@ -147,6 +147,35 @@ test("준비 신호를 안 보내는 화면에서 이동을 거듭해도 처음 
   assert.equal(sent.length, 3);
 });
 
+test("새 페이지를 읽는 중 앞 페이지가 늦게 보낸 READY 에 넘긴 누름은 로드가 끝나면 한 번 더 보낸다", () => {
+  const { queue, sent } = makeQueue();
+  queue.webLoaded();
+  queue.webReady();
+  queue.webUnloaded(); // B 페이지 읽기 시작
+  queue.push({ type: "A", messageId: "1" });
+  assert.equal(sent.length, 0);
+  queue.webReady(); // 앞 페이지(A)의 늦은 READY
+  assert.equal(sent.length, 1); // 읽는 중인 B 에 들어가 사라질 수 있음
+  queue.webLoaded(); // B 로드 끝
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], { type: "A", messageId: "1" });
+  // 그 뒤 다른 페이지로 옮겨도 다시 보내지 않는다(B 에서 받은 것으로 봄)
+  queue.webUnloaded();
+  queue.webLoaded();
+  assert.equal(sent.length, 2);
+});
+
+test("onLoadEnd 가 안 오는 화면 안 이동에서도 READY 로 대기열이 풀린다", () => {
+  const { queue, sent } = makeQueue();
+  queue.webLoaded();
+  queue.webUnloaded(); // 안드로이드 화면 안 이동(onLoadStart 만)
+  queue.push({ type: "A", messageId: "1" });
+  queue.webReady();
+  assert.equal(sent.length, 1);
+  queue.push({ type: "B", messageId: "2" });
+  assert.equal(sent.length, 2);
+});
+
 test("새 페이지를 읽기 시작하면 다시 들고 있는다", () => {
   const { queue, sent } = makeQueue();
   queue.webLoaded();

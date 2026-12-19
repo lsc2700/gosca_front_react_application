@@ -448,6 +448,17 @@ test("웹 카드 위에 늦게 온 옛 퇴실 END 는 지금 이용 카드를 �
   assert.equal(decideLive(web, parseLive({ state: "END", pstore: "A", key: "12" })!, "push", T0 + 900)?.state, "END");
 });
 
+test("웹 값보다 조금 앞선 시각의 상태 변경 푸시는 받는다(웹 응답 시각은 사건보다 늦을 수 있음)", () => {
+  // 서버가 WAITING 을 읽은 직후 키오스크 입실(T), 응답 시각 T+1 로 웹이 WAITING 저장
+  const web = decideLive(null, parseLive({ state: "WAITING", pstore: "A", key: "12", updatedAt: T0 + 1 })!, "web", T0 + 2)!;
+  assert.equal(decideLive(web, parseLive({ state: "IN_USE", pstore: "A", key: "12", updatedAt: T0 })!, "push", T0 + 3)?.state, "IN_USE");
+  // 웹 응답보다 2분 넘게 앞선 푸시는 옛 값
+  assert.equal(
+    decideLive(web, parseLive({ state: "IN_USE", pstore: "A", key: "12", updatedAt: T0 + 1 - WEB_RESPONSE_SLACK_SEC - 1 })!, "push", T0 + 3),
+    null,
+  );
+});
+
 test("웹 END 뒤 늦게 온 옛 푸시는 카드를 되살리지 못한다", () => {
   const inUse = decideLive(null, parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 })!, "push", T0)!;
   // 웹 END 는 서버 시각을 몰라 직전 값(T0)을 잇는다

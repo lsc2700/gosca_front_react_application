@@ -85,7 +85,8 @@ export const RESEND_WINDOW_MS = 60_000;
 const MAX_HELD = 10;
 
 /** sentAt: 처음 웹에 보낸 시각. 다시 보내도 바꾸지 않아 60초 창이 늘어나지 않는다. */
-type Sent = { data: PushData; sentAt: number };
+/** early: 페이지를 읽는 중(onLoadStart 뒤, onLoadEnd 전)에 보낸 것. 로드가 끝나면 한 번 더 보낸다. */
+type Sent = { data: PushData; sentAt: number; early?: boolean };
 /** firstSentAt: 이미 한 번 보냈다가 페이지가 바뀌어 다시 들고 있는 것이면 처음 보낸 시각. */
 type Held = { data: PushData; firstSentAt?: number };
 
@@ -95,6 +96,8 @@ export class PushOpenQueue {
   private unacked: Sent[] = [];
   private loaded = false;
   private acked = false;
+  /** 페이지를 읽는 중에 READY 를 받았는지(앞 페이지 것일 수도, 새 페이지가 일찍 보낸 것일 수도). */
+  private readyWhileLoading = false;
 
   private readonly send: (data: PushData) => void;
   private readonly now: () => number;
@@ -137,21 +140,48 @@ export class PushOpenQueue {
           .map((item): Held => ({ data: item.data, firstSentAt: item.sentAt }));
     this.loaded = false;
     this.acked = false;
+    this.readyWhileLoading = false;
     this.unacked = [];
     if (back.length > 0) {
       this.waiting = [...back, ...this.waiting].slice(-MAX_HELD);
     }
   }
 
-  /** 웹뷰 로드가 끝났다(onLoadEnd). 들고 있던 것을 보낸다. */
+  /** 웹뷰 로드가 끝났다(onLoadEnd). 읽는 중에 보낸 것을 한 번 더, 들고 있던 것을 보낸다. */
   webLoaded(): void {
     this.loaded = true;
+    const now = this.now();
+    for (const item of this.unacked) {
+      if (!item.early) continue;
+      item.early = false;
+      if (now - item.sentAt <= RESEND_WINDOW_MS) this.send(item.data);
+    }
+    if (this.readyWhileLoading) {
+      // 읽는 중 READY 를 보낸 페이지가 다 떴고 그 페이지에 다시 보냈다 → 받은 것으로 본다.
+      this.readyWhileLoading = false;
+      this.acked = true;
+      this.unacked = [];
+    }
     this.flushWaiting();
   }
 
   /** 웹이 `GOSCA_WEB_READY` 를 보냈다. 그 전에 보낸 것을 한 번 더 보낸다. */
   webReady(): void {
     const now = this.now();
+    if (!this.loaded) {
+      // 새 페이지를 읽기 시작한 뒤(onLoadStart) 온 READY 는 앞 페이지가 늦게 보낸 것일 수 있다.
+      // 보내되 받았다고 보지 않고(acked 그대로), 로드가 끝나면(webLoaded) 한 번 더 보낸다.
+      // 안드로이드 화면 안 이동처럼 onLoadEnd 가 안 오는 경우에도 이것으로 대기열이 풀린다.
+      this.loaded = true;
+      this.readyWhileLoading = true;
+      const items = this.waiting;
+      this.waiting = [];
+      for (const item of items) {
+        if (item.firstSentAt !== undefined && now - item.firstSentAt > RESEND_WINDOW_MS) continue;
+        this.deliver(item.data, item.firstSentAt ?? now, true);
+      }
+      return;
+    }
     this.loaded = true;
     this.acked = true;
     const resend = this.unacked.filter(
@@ -178,10 +208,10 @@ export class PushOpenQueue {
     }
   }
 
-  private deliver(data: PushData, sentAt: number): void {
+  private deliver(data: PushData, sentAt: number, early = false): void {
     this.send(data);
     if (!this.acked) {
-      this.unacked.push({ data, sentAt });
+      this.unacked.push(early ? { data, sentAt, early } : { data, sentAt });
       if (this.unacked.length > MAX_HELD) this.unacked.shift();
     }
   }

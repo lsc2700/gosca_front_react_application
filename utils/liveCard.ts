@@ -197,6 +197,16 @@ export function decideLive(
     //   그 밖에는 웹 저장값과도 순서를 가린다(퇴실 뒤 늦게 온 옛 푸시가 카드를 되살리지 않게, 2026-12-19).
     if (prev?.source === "web" && next.state === "END") {
       if (!acceptEndOverWeb(prev, next)) return null;
+    } else if (prev?.source === "web" && prev.state !== "END" && prev.state !== next.state) {
+      // 웹 응답 시각은 사건 시각보다 조금 늦을 수 있다 → 그 폭 안의 상태 변경 푸시(입실 등)는 받는다.
+      // 같은 상태의 갱신은 순서대로만 받는다(연장 전 옛 종료 시각이 웹 값을 덮지 않게).
+      if (
+        prev.updatedAt != null &&
+        next.updatedAt != null &&
+        next.updatedAt < prev.updatedAt - WEB_RESPONSE_SLACK_SEC
+      ) {
+        return null;
+      }
     } else if (!shouldApplyLive(prev, next)) {
       return null;
     }
