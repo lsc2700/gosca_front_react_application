@@ -24,27 +24,19 @@ export function parseLiveOwner(raw: string | null | undefined): LiveOwnerState {
 }
 
 /**
- * 로그인: 새 상태, 카드를 닫아야 하는지(clear), 앞 계정의 ACTIVITY 토큰을 버려야 하는지(changed).
- * keepCard: 분리 회원 지점으로 옮기며 한 로그아웃 뒤 첫 로그인(같은 사람, 다른 회원 표 계정). 로그아웃 상태가 아니면 카드는 두고
- * 토큰만 버린다(앞 계정 카드 토큰이 새 계정에 올라가지 않게. 앞 계정 서버 갱신은 그대로 이 카드로 온다).
+ * 로그인: 새 상태와 카드를 닫아야 하는지. 카드는 계정 단위라(서버 갱신도 계정 단위) 다른 계정이면 닫는다
+ * (분리 회원 지점으로 옮겨 다른 회원 표 계정으로 들어온 같은 사람도 앞 계정 카드는 닫힌다).
  */
 export function ownerOnLogin(
   prev: LiveOwnerState,
   uid: unknown,
-  keepCard = false,
-): { next: LiveOwnerState; clear: boolean; changed: boolean } {
+): { next: LiveOwnerState; clear: boolean } {
   const id =
     typeof uid === "number" || typeof uid === "string" ? String(uid) : "";
-  if (!id)
-    return { next: { ...prev, blocked: false }, clear: false, changed: false };
-  const changed = !!prev.uid && prev.uid !== id;
+  if (!id) return { next: { ...prev, blocked: false }, clear: false };
   // 로그아웃 상태(blocked)에서 로그인하면 언제나 닫는다: 그 사이 서버 push-to-start(아이폰)로 앞 사용자 카드가 떴을 수 있다
-  const clear = prev.blocked || (changed && !keepCard);
-  return {
-    next: { uid: id, blocked: false },
-    clear,
-    changed: changed || clear,
-  };
+  const clear = prev.blocked || (!!prev.uid && prev.uid !== id);
+  return { next: { uid: id, blocked: false }, clear };
 }
 
 /** 로그아웃 */

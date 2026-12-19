@@ -208,24 +208,22 @@ export async function clearAllLive(): Promise<void> {
 }
 
 /** 로그인(웹 GOSCA_LIVE_OWNER {uid}): 앞 주인과 다르거나 로그아웃 상태였으면 카드를 닫는다. 닫았으면 true. */
-/** 로그인 알림 처리. 앞 계정의 ACTIVITY 토큰을 버려야 하면 true(카드를 닫았거나 계정이 바뀜). */
-export async function setLiveOwner(
-  uid: unknown,
-  opts: { keepCard?: boolean } = {},
-): Promise<boolean> {
+/**
+ * 로그인 알림 처리. 앞 계정의 ACTIVITY 토큰을 버려야 하면 true(주인이 바뀌어 카드를 닫음).
+ * 카드 닫기가 실패해도 주인이 바뀌었으면 true 를 돌려 앞 계정 토큰이 새 계정으로 올라가지 않게 한다.
+ */
+export async function setLiveOwner(uid: unknown): Promise<boolean> {
   return liveSerial(async () => {
+    let drop = false;
     try {
-      const { next, clear, changed } = ownerOnLogin(
-        await loadOwner(),
-        uid,
-        opts.keepCard === true,
-      );
+      const { next, clear } = ownerOnLogin(await loadOwner(), uid);
+      drop = clear;
       await saveOwner(next);
       if (clear) await closeAllLiveNow();
-      return changed;
+      return clear;
     } catch (e) {
       console.warn("[gosca] live owner failed", e);
-      return false;
+      return drop;
     }
   });
 }

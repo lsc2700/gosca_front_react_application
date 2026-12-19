@@ -1016,10 +1016,8 @@ export default function App() {
                 // 판정이 끝날 때까지 ACTIVITY 토큰을 웹에 넣지 않는다(그 사이 앞 사람 토큰이 새 사람 계정으로 올라가지 않게).
                 const relay = liveTokenRelayRef.current;
                 relay?.holdActivity();
-                const owner = parsed as { uid?: unknown; keepCard?: unknown };
-                void setLiveOwner(owner.uid, {
-                  keepCard: owner.keepCard === true,
-                }).then(
+                const owner = parsed as { uid?: unknown };
+                void setLiveOwner(owner.uid).then(
                   (drop) =>
                     relay?.releaseActivity(
                       drop,

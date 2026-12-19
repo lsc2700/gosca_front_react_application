@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 import {
   EMPTY_OWNER,
@@ -37,18 +38,19 @@ test("저장값을 읽는다", () => {
   });
 });
 
-test("지점 옮기기(keepCard) 뒤 다른 계정 로그인은 카드를 닫지 않고 토큰만 버린다. 로그아웃 상태면 그래도 닫는다", () => {
+test("다른 계정이면(분리 회원 지점 계정 포함) 앞 계정 카드를 닫고, 같은 계정이면 두고, 로그아웃 상태면 닫는다", () => {
   const a = ownerOnLogin(EMPTY_OWNER, "G:7").next;
-  const moved = ownerOnLogin(a, "S:12", true);
-  assert.equal(moved.clear, false);
-  assert.equal(moved.changed, true);
-  assert.equal(moved.next.uid, "S:12");
-  const same = ownerOnLogin(a, "G:7", true);
-  assert.equal(same.clear, false);
-  assert.equal(same.changed, false);
-  const afterLogout = ownerOnLogin(ownerOnLogout(), "S:12", true);
-  assert.equal(afterLogout.clear, true);
-  assert.equal(afterLogout.changed, true);
-  // 표시가 없으면 예전처럼 닫는다
   assert.equal(ownerOnLogin(a, "S:12").clear, true);
+  assert.equal(ownerOnLogin(a, "G:7").clear, false);
+  assert.equal(ownerOnLogin(ownerOnLogout(), "G:7").clear, true);
+});
+
+test("주인 판정 중 카드 닫기가 실패해도 주인이 바뀌었으면 토큰을 버리라고 돌려준다(setLiveOwner)", () => {
+  const src = fs
+    .readFileSync("utils/liveSync.ts", "utf8")
+    .replace(/\r\n/g, "\n");
+  const body = src.slice(src.indexOf("export async function setLiveOwner"));
+  const decided = body.indexOf("drop = clear;");
+  assert.ok(decided > 0 && decided < body.indexOf("await saveOwner(next);"));
+  assert.ok(body.indexOf("return drop;") > body.indexOf("} catch (e) {"));
 });
