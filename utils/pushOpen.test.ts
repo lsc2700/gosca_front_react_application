@@ -234,3 +234,18 @@ test("받음 확인을 안 보내는 옛 웹은 준비 신호를 받음으로 �
   queue.webReady();
   assert.equal(sent.length, 3);
 });
+
+test("옛 웹의 준비 신호가 다음 페이지를 읽는 중에 늦게 와도 그때 보낸 누름은 로드가 끝나면 다시 보낸다", () => {
+  const { queue, sent } = makeQueue();
+  queue.webLoaded();
+  queue.webReady();
+  queue.webUnloaded(); // 다음 페이지 읽기 시작
+  queue.webReady(); // 앞 페이지의 늦은 준비 신호(ack 없음)
+  queue.push({ type: "A", messageId: "1" }); // 읽는 중인 페이지에 들어가 사라질 수 있음
+  assert.equal(sent.length, 1);
+  assert.equal(queue.unackedCount, 1);
+  queue.webLoaded();
+  assert.equal(sent.length, 2);
+  queue.webReady(); // 로드 뒤 준비 신호 → 받음으로 봄
+  assert.equal(queue.unackedCount, 0);
+});

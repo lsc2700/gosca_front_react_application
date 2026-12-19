@@ -72,7 +72,3 @@ export function parseLiveDeepLink(url: string | null | undefined): string | null
   return "";
 }
 
-/** 웹 이용 현황 주소 (약속 8-3) */
-export function liveWebPath(pstore: string): string {
-  return `/storeMain/G/${encodeURIComponent(pstore)}?tab=my`;
-}

@@ -22,7 +22,6 @@ import {
 } from "./liveCard.ts";
 import {
   CONTENT_STATE_KEYS,
-  liveWebPath,
   parseLiveDeepLink,
   toContentState,
 } from "./liveActivityState.ts";
@@ -218,7 +217,6 @@ test("라이브 액티비티 누름 주소에서 pstore 를 꺼내 이용 현황
   assert.equal(parseLiveDeepLink("gosca://nfc/abc"), null);
   assert.equal(parseLiveDeepLink("https://apis.gosca.co.kr/live?pstore=a"), null);
   assert.equal(parseLiveDeepLink(null), null);
-  assert.equal(liveWebPath("개발 공간"), "/storeMain/G/%EA%B0%9C%EB%B0%9C%20%EA%B3%B5%EA%B0%84?tab=my");
 });
 
 function swiftStateFields(source: string): string[] {

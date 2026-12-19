@@ -103,6 +103,8 @@ export class PushOpenQueue {
   private waiting: Held[] = [];
   private unacked: Sent[] = [];
   private loaded = false;
+  /** 지금 페이지의 로드가 끝났는지(onLoadEnd). 끝나기 전 준비 신호는 앞 페이지가 늦게 보낸 것일 수 있다. */
+  private loadEnded = false;
   /** 이 페이지가 받음 확인 없이 준비 신호만 보낸 옛 웹인지(준비 신호 뒤 보낸 것은 받은 것으로 봄). 페이지가 바뀌면 지움. */
   private readyWithoutAck = false;
   private seq = 0;
@@ -139,12 +141,14 @@ export class PushOpenQueue {
   /** 웹뷰가 새 페이지를 읽기 시작했다(onLoadStart). 로드가 끝날 때까지 새 누름은 들고 있는다. */
   webUnloaded(): void {
     this.loaded = false;
+    this.loadEnded = false;
     this.readyWithoutAck = false;
   }
 
   /** 웹뷰 로드가 끝났다(onLoadEnd). 받았다는 알림이 없는 것을 다시, 들고 있던 것을 보낸다. */
   webLoaded(): void {
     this.loaded = true;
+    this.loadEnded = true;
     this.resendUnacked();
     this.flushWaiting();
   }
@@ -156,7 +160,8 @@ export class PushOpenQueue {
   webReady(ackSupported = false): void {
     this.loaded = true;
     this.resendUnacked();
-    if (!ackSupported) {
+    // 옛 웹의 준비 신호는 로드가 끝난 뒤의 것만 받음으로 본다(읽는 중 온 것은 앞 페이지 것일 수 있어 계속 들고 있음).
+    if (!ackSupported && this.loadEnded) {
       this.unacked = [];
       this.readyWithoutAck = true;
     }

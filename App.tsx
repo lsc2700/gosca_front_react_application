@@ -51,7 +51,8 @@ import {
   syncLive,
   syncLiveFromPush,
 } from "./utils/liveSync";
-import { liveWebPath, parseLiveDeepLink } from "./utils/liveActivityState";
+import { parseLiveDeepLink } from "./utils/liveActivityState";
+import { LIVE_PRESS_TYPE } from "./utils/liveCard";
 import * as LiveActivity from "./modules/gosca-live-activity";
 import { buildLiveTokenScript, LiveTokenRelay } from "./utils/liveTokenRelay";
 import {
@@ -250,11 +251,11 @@ export default function App() {
     setWebViewSession((prev) => ({ key: prev.key + 1, uri: next }));
   }, []);
   useEffect(() => {
-    /** 링크로 웹뷰를 새로 띄운다. 새 페이지이므로 로드 감시·가림막을 처음부터 다시 켠다(같은 주소면 그대로). */
+    /**
+     * 링크로 웹뷰를 새로 띄운다. 새 페이지이므로 로드 감시·가림막을 처음부터 다시 켠다.
+     * 같은 링크의 중복은 부르는 쪽(acceptNfcLink)이 거르므로, 지금 같은 주소여도 다시 연다(이용권 고르기 화면에서 다시 댐 등).
+     */
     const remountTo = (next: string) => {
-      // 지금 이미 그 주소를 열고 있으면(처음 실행 때 getInitialURL·url 이벤트가 같은 링크를 두 번 줌) 그대로 둔다.
-      // 세션을 처음 연 주소가 아니라 지금 화면 주소와 비교한다(그 뒤 다른 화면·결제 PG 로 옮겼을 수 있음).
-      if (currentUriRef.current === next) return;
       currentUriRef.current = next;
       pageShownRef.current = false;
       setBootSplash(true);
@@ -284,15 +285,9 @@ export default function App() {
       const pstore = parseLiveDeepLink(incoming);
       if (pstore == null) return false;
       if (!pstore) return true;
-      const path = liveWebPath(pstore);
-      // 바깥 화면(결제 PG 등)에서 상대 주소로 옮기면 그 도메인으로 가므로 우리 웹일 때만 화면 안에서 옮긴다.
-      if (pageShownRef.current && webviewRef.current && isMemberWebPage(currentUriRef.current, url)) {
-        webviewRef.current.injectJavaScript(
-          `(function(){try{var p=${JSON.stringify(path)};if(location.pathname+location.search!==p){location.assign(p);}}catch(e){}})();true;`,
-        );
-        return true;
-      }
-      remountTo(`${ownWebOrigin(currentUriRef.current, url)}${path}`);
+      // 안드로이드 라이브 카드 누름과 같은 길: 웹(PushOpenHost)이 지점 종류(G·M 등)를 골라 이용 현황을 연다.
+      // 처음 실행 때 같은 링크가 두 번 와도 대기열이 내용으로 거른다(3초). 웹이 받을 때까지 대기열이 다시 보낸다.
+      pushOpenQueueRef.current?.push({ type: LIVE_PRESS_TYPE, pstore });
       return true;
     };
     const openLink = (incoming: string | null) => {
