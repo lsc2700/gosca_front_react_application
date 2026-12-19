@@ -91,6 +91,7 @@ import Constants from "expo-constants";
 import { handleNfcWebMessage } from "./utils/nfcTagToken";
 import { isMemberWebPage, ownWebOrigin, pickReloadBase, withReloadToken } from "./utils/reloadBase";
 import { acceptNfcLink, nfcLinkToken, type RecentNfcLink } from "./utils/nfcLink";
+import { acceptWebMessage } from "./utils/webMessageGate";
 import { ensureNfcEnabled, injectNfcToWeb, prepareNfcScan, prepareNfcWrite, releaseNfc, subscribeGoscaNfc } from "./utils/goscaNfc";
 
 interface navType {
@@ -844,6 +845,8 @@ export default function App() {
               } catch {
                 return;
               }
+              // 회원 웹 전용 메시지를 결제 PG 같은 바깥 페이지가 보냈으면 무시한다.
+              if (!acceptWebMessage(parsed.type, event.nativeEvent.url, url)) return;
               if (
                 handleNfcWebMessage(parsed, {
                   ensure: ensureNfcEnabled,
