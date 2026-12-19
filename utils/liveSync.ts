@@ -16,6 +16,7 @@ import {
   type LiveOwnerState,
 } from "./liveOwner";
 import {
+  closedEnd,
   decideLive,
   isLiveStale,
   LIVE_CARD_ID,
@@ -180,7 +181,8 @@ export async function syncLive(
 async function closeAllLiveNow(): Promise<void> {
   // 저장값은 지우지 않고 END 로 남긴다: 늦게 온 옛 푸시(퇴실 전 입실 등)가 순서 검사 없이 카드를 되살리지 않게
   const prev = await loadStored();
-  if (prev && prev.state !== "END") await saveStored({ ...prev, state: "END" });
+  // 출처·받은 시각은 남기지 않는다: 푸시 직후 웹 값을 잠깐 막는 규칙이 다음 주인의 웹 값에 걸리지 않게
+  if (prev && prev.state !== "END") await saveStored(closedEnd(prev));
   if (Platform.OS === "android") {
     await notifee.cancelTriggerNotification(LIVE_CARD_ID);
     await notifee.cancelNotification(LIVE_CARD_ID);

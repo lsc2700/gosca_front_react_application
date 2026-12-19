@@ -14,6 +14,7 @@ import {
   parseLive,
   remainingRatio,
   shouldApplyLive,
+  closedEnd,
   decideLive,
   planAndroidLive,
   WEB_AFTER_PUSH_GRACE_SEC,
@@ -484,4 +485,30 @@ test("서버가 시작한 라이브 액티비티도 한 지점만 남기고(다�
   const endAt = loop.indexOf("endAll(except: activity.attributes.pstore)");
   const watchAt = loop.indexOf("watchActivityToken(activity)");
   assert.ok(endAt > 0 && watchAt > endAt);
+});
+
+test("로그아웃으로 닫을 때 남기는 END 는 출처·받은 시각 없이 지점·key·시각만 둔다", () => {
+  const ended = closedEnd({
+    state: "IN_USE",
+    pstore: "개발공간",
+    key: "seat:1",
+    updatedAt: 100,
+    endAt: 200,
+    source: "push",
+    receivedAt: 150,
+  } as StoredLive);
+  assert.deepEqual(ended, {
+    state: "END",
+    pstore: "개발공간",
+    key: "seat:1",
+    updatedAt: 100,
+  });
+  // 바로 뒤 웹 값(다음 이용)을 받는다(푸시 직후 웹 유예 규칙에 걸리지 않음)
+  const next = decideLive(
+    ended,
+    { state: "IN_USE", pstore: "개발공간", key: "seat:2", updatedAt: 160 },
+    "web",
+    160,
+  );
+  assert.equal(next?.state, "IN_USE");
 });

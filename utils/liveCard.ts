@@ -241,6 +241,15 @@ export function decideLive(
   return { ...next, source, receivedAt: nowSec };
 }
 
+/** 로그아웃·주인 바뀜으로 닫을 때 남길 END(순서 검사용 지점·key·시각만, 출처·받은 시각은 남기지 않음) */
+export function closedEnd(prev: StoredLive): StoredLive {
+  const ended: StoredLive = { state: "END" };
+  if (prev.pstore) ended.pstore = prev.pstore;
+  if (prev.key) ended.key = prev.key;
+  if (prev.updatedAt) ended.updatedAt = prev.updatedAt;
+  return ended;
+}
+
 /** 남은 비율 0~1. endAt 이 없으면 null(게이지 없음). */
 export function remainingRatio(live: Live, nowSec: number): number | null {
   if (!live.endAt) return null;
