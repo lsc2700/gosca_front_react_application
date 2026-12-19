@@ -110,38 +110,25 @@ test("App 은 받은 메시지를 번호로 한 번만 실행하고, 열쇠 사�
   assert.ok(gate > 0 && note > gate && once > note);
 });
 
-test("옛 jQuery 지점 화면(www.gosca)이 최상위면 결제 완료 광고 배너 메시지는 열쇠 없이도 받는다", () => {
+test("옛 jQuery 지점 화면(www.gosca)이 최상위면 결제 완료 광고 배너 메시지(gosca_adsense.js 모양)는 열쇠 없이도 받는다", () => {
   resetWebUsesKeyForTest();
   noteKeyedWebMessage(KEY, KEY); // 회원 웹은 이미 열쇠를 쓴다
   const www = "https://www.gosca.co.kr/main?pstore=1";
-  assert.equal(
-    acceptWebMessage("GOSCA_ADMOB_BANNER", www, START, undefined, KEY),
-    true,
-  );
-  assert.equal(
-    acceptWebMessage(
-      "GOSCA_ADMOB_BANNER",
-      "https://www.gosca-1.co.kr/main",
-      START,
-      undefined,
-      KEY,
-    ),
-    true,
-  );
+  const banner = (visible: boolean) => ({
+    type: "GOSCA_ADMOB_BANNER",
+    visible,
+    slot: "pay-result-bottom",
+    height: 100,
+  });
+  const accept = (url: string, msg: Record<string, unknown>) =>
+    acceptWebMessage(msg.type, url, START, undefined, KEY, msg);
+  assert.equal(accept(www, banner(true)), true);
+  assert.equal(accept("https://www.gosca-1.co.kr/main", banner(false)), true);
+  // 모양이 다르면(다른 칸·다른 자리) 막는다
+  assert.equal(accept(www, { ...banner(true), slot: "x" }), false);
+  assert.equal(accept(www, { ...banner(true), extra: 1 }), false);
   // 다른 기능 메시지·다른 호스트는 그대로 막는다
-  assert.equal(
-    acceptWebMessage("GOSCA_OPEN_STORE", www, START, undefined, KEY),
-    false,
-  );
-  assert.equal(
-    acceptWebMessage(
-      "GOSCA_ADMOB_BANNER",
-      "https://pay.example.com/x",
-      START,
-      undefined,
-      KEY,
-    ),
-    false,
-  );
+  assert.equal(accept(www, { type: "GOSCA_OPEN_STORE" }), false);
+  assert.equal(accept("https://pay.example.com/x", banner(true)), false);
   resetWebUsesKeyForTest();
 });

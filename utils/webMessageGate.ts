@@ -42,6 +42,21 @@ const LEGACY_STORE_HOSTS = new Set([
 ]);
 const LEGACY_STORE_TYPES = new Set(["GOSCA_ADMOB_BANNER"]);
 
+/** gosca_adsense.js notifyNativeAdMob 이 보내는 모양 그대로인지(결제 완료 화면 하단 배너만) */
+function isLegacyAdMobMessage(
+  message: Record<string, unknown> | undefined,
+): boolean {
+  if (!message) return false;
+  const keys = Object.keys(message).sort().join(",");
+  return (
+    keys === "height,slot,type,visible" &&
+    message.type === "GOSCA_ADMOB_BANNER" &&
+    typeof message.visible === "boolean" &&
+    message.slot === "pay-result-bottom" &&
+    message.height === 100
+  );
+}
+
 function isLegacyStorePage(senderUrl: string | null | undefined): boolean {
   if (!senderUrl) return false;
   try {
@@ -122,10 +137,17 @@ export function acceptWebMessage(
   startUrl: string,
   msgKey: unknown,
   appKey: string = APP_MSG_KEY,
+  message?: Record<string, unknown>,
 ): boolean {
   if (typeof type !== "string") return true;
   if (OWN_WEB_SENDER_TYPES.has(type)) {
-    if (LEGACY_STORE_TYPES.has(type) && isLegacyStorePage(senderUrl))
+    // 옛 지점 화면이 최상위일 때 결제 완료 배너는 열쇠 없이 받는다. 같은 화면의 광고 iframe 도 같은 모양을 보낼 수는 있으나
+    // 그 배너 하나의 보이기·숨기기뿐이다(옛 화면이 열쇠를 싣게 되면 없앤다).
+    if (
+      LEGACY_STORE_TYPES.has(type) &&
+      isLegacyStorePage(senderUrl) &&
+      isLegacyAdMobMessage(message)
+    )
       return true;
     if (senderUrl && !isOwnWebUrl(senderUrl, startUrl)) return false;
     if (msgKey !== undefined && msgKey !== null && msgKey !== "") {

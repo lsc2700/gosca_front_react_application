@@ -36,3 +36,19 @@ test("저장값을 읽는다", () => {
     blocked: true,
   });
 });
+
+test("지점 옮기기(keepCard) 뒤 다른 계정 로그인은 카드를 닫지 않고 토큰만 버린다. 로그아웃 상태면 그래도 닫는다", () => {
+  const a = ownerOnLogin(EMPTY_OWNER, "G:7").next;
+  const moved = ownerOnLogin(a, "S:12", true);
+  assert.equal(moved.clear, false);
+  assert.equal(moved.changed, true);
+  assert.equal(moved.next.uid, "S:12");
+  const same = ownerOnLogin(a, "G:7", true);
+  assert.equal(same.clear, false);
+  assert.equal(same.changed, false);
+  const afterLogout = ownerOnLogin(ownerOnLogout(), "S:12", true);
+  assert.equal(afterLogout.clear, true);
+  assert.equal(afterLogout.changed, true);
+  // 표시가 없으면 예전처럼 닫는다
+  assert.equal(ownerOnLogin(a, "S:12").clear, true);
+});

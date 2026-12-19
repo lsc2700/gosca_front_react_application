@@ -953,6 +953,8 @@ export default function App() {
                   event.nativeEvent.url,
                   url,
                   (parsed as { msgKey?: unknown }).msgKey,
+                  APP_MSG_KEY,
+                  parsed as Record<string, unknown>,
                 )
               )
                 return;
@@ -1014,8 +1016,11 @@ export default function App() {
                 // 판정이 끝날 때까지 ACTIVITY 토큰을 웹에 넣지 않는다(그 사이 앞 사람 토큰이 새 사람 계정으로 올라가지 않게).
                 const relay = liveTokenRelayRef.current;
                 relay?.holdActivity();
-                void setLiveOwner((parsed as { uid?: unknown }).uid).then(
-                  (cleared) => relay?.releaseActivity(cleared),
+                const owner = parsed as { uid?: unknown; keepCard?: unknown };
+                void setLiveOwner(owner.uid, {
+                  keepCard: owner.keepCard === true,
+                }).then(
+                  (drop) => relay?.releaseActivity(drop),
                   () => relay?.releaseActivity(false),
                 );
                 return;
