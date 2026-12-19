@@ -146,8 +146,9 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
         guard let self, let next, self.session === next else { return }
         next.begin()
       }
-      // 웹은 20초 기다린다. 그보다 먼저 창을 닫아(scan-dismissed) 웹 실패 안내 뒤 늦게 읽히는 일을 막는다.
-      DispatchQueue.main.asyncAfter(deadline: .now() + wait + 19) { [weak self, weak next] in
+      // 웹은 버튼을 누른 때부터 20초 기다린다. 열기를 미뤘어도 지금부터 19초에 닫아(scan-dismissed)
+      // 웹 실패 안내 뒤 늦게 읽히는 일을 막는다.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 19) { [weak self, weak next] in
         guard let self, let next, self.session === next, !self.readOk else { return }
         next.invalidate()
       }

@@ -65,5 +65,5 @@ test("아이폰 URI 레코드의 4번은 https 접두다", () => {
   assert.ok(appConfig.includes('"TAG"'));
   assert.ok(swift.includes("NFCNDEFReaderSession"));
   assert.ok(swift.includes('onEvent?("tag", url)'));
-  assert.ok(swift.includes("session?.invalidate()"));
+  assert.ok(swift.includes("session.invalidate()")); // 읽으면 창을 닫는다
 });
