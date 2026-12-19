@@ -190,6 +190,32 @@ test("onLoadEnd 가 안 오는 화면 안 이동에서도 READY 로 대기열이
   assert.equal(sent.length, 2);
 });
 
+test("로드 끝 전에 READY 를 보낸 페이지에서 연 누름은 다음 페이지로 되풀이하지 않는다", () => {
+  const { queue, sent } = makeQueue();
+  queue.webUnloaded(); // 앱 처음 실행: 페이지 읽기 시작
+  queue.push({ type: "A", messageId: "1" });
+  queue.webReady(); // 웹이 load 전에 READY
+  queue.webLoaded();
+  assert.equal(sent.length, 2); // READY 때 1번, 로드 끝에 1번(웹이 messageId 로 거름)
+  queue.webUnloaded(); // 60초 안에 다른 페이지로 이동
+  queue.webLoaded();
+  queue.webReady();
+  assert.equal(sent.length, 2);
+});
+
+test("안드로이드 화면 안 이동(onLoadEnd 없음) 뒤 READY 로 연 누름은 다음 이동 때 되풀이하지 않는다", () => {
+  const { queue, sent } = makeQueue();
+  queue.webLoaded();
+  queue.webReady();
+  queue.webUnloaded(); // pushState
+  queue.webReady();
+  queue.push({ type: "A", messageId: "1" });
+  assert.equal(sent.length, 1);
+  queue.webUnloaded();
+  queue.webLoaded();
+  assert.equal(sent.length, 1);
+});
+
 test("새 페이지를 읽기 시작하면 다시 들고 있는다", () => {
   const { queue, sent } = makeQueue();
   queue.webLoaded();

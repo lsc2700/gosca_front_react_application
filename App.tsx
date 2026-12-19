@@ -88,6 +88,7 @@ import {
 import Constants from "expo-constants";
 import { handleNfcWebMessage } from "./utils/nfcTagToken";
 import { isOwnWebUrl, ownWebOrigin, pickReloadBase, withReloadToken } from "./utils/reloadBase";
+import { acceptNfcLink, nfcLinkToken, type RecentNfcLink } from "./utils/nfcLink";
 import { ensureNfcEnabled, injectNfcToWeb, prepareNfcScan, prepareNfcWrite, releaseNfc, subscribeGoscaNfc } from "./utils/goscaNfc";
 
 interface navType {
@@ -258,23 +259,24 @@ export default function App() {
       setBootSplash(true);
       setWebViewSession((prev) => ({ key: prev.key + 1, uri: next }));
     };
+    let recentNfcLink: RecentNfcLink = null;
     const openNfcLink = (incoming: string | null) => {
-      if (!incoming) return;
-      const matched = incoming.match(/\/nfc\/([^/?#]+)/);
-      if (!matched) return;
-      let token = matched[1];
-      try {
-        token = decodeURIComponent(token);
-      } catch {
-        /* 토큰 그대로 연다 */
-      }
-      const next = `${ownWebOrigin(currentUriRef.current, url)}/nfc/${encodeURIComponent(token)}`;
-      // 우리 웹이 떠 있으면 그 화면에 태그를 넘기고, 결제 PG 같은 바깥 화면이면 우리 웹을 새로 연다.
+      const token = nfcLinkToken(incoming);
+      if (!token) return;
+      // 같은 스티커 링크가 곧 다시 오면(처음 실행 때 두 번 옴 등) 무시한다 → 입실·퇴실이 뒤집히지 않게.
+      const accepted = acceptNfcLink(recentNfcLink, token, Date.now());
+      if (!accepted) return;
+      recentNfcLink = accepted;
+      const path = `/nfc/${encodeURIComponent(token)}`;
+      // 링크는 언제나 입실 화면(NfcEnterPage)으로 연다. 로그인이 필요하면 그 화면이 로그인 뒤 돌아오게 한다.
+      // 우리 웹이 떠 있으면 그 화면에서 옮기고, 결제 PG 같은 바깥 화면이면 우리 웹을 새로 연다.
       if (pageShownRef.current && webviewRef.current && isOwnWebUrl(currentUriRef.current, url)) {
-        injectNfcToWeb(webviewRef.current, { action: "tag", url: next });
+        webviewRef.current.injectJavaScript(
+          `(function(){try{location.assign(${JSON.stringify(path)});}catch(e){}})();true;`,
+        );
         return;
       }
-      remountTo(next);
+      remountTo(`${ownWebOrigin(currentUriRef.current, url)}${path}`);
     };
     /** 라이브 액티비티를 누르면 `<scheme>://live?pstore=` → 웹 이용 현황(약속 8-3) */
     const openLiveLink = (incoming: string | null): boolean => {
