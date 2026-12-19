@@ -477,3 +477,11 @@ test("종료 시각 없는 카드는 받은 지 12시간 뒤 낡고, 안드로�
   const n = buildLiveCardNotification(live, (T0 + 3600) * 1000);
   assert.equal(n?.android?.timeoutAfter, 11 * 3600 * 1000);
 });
+
+test("서버가 시작한 라이브 액티비티도 한 지점만 남기고(다른 지점 카드 닫기) 토큰을 받는다", () => {
+  const mod = fs.readFileSync("modules/gosca-live-activity/ios/GoscaLiveActivityModule.swift", "utf8");
+  const loop = mod.slice(mod.indexOf("Activity<GoscaUseAttributes>.activityUpdates"));
+  const endAt = loop.indexOf("endAll(except: activity.attributes.pstore)");
+  const watchAt = loop.indexOf("watchActivityToken(activity)");
+  assert.ok(endAt > 0 && watchAt > endAt);
+});

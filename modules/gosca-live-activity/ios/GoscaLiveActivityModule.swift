@@ -113,8 +113,11 @@ public class GoscaLiveActivityModule: Module {
       watchActivityToken(activity)
     }
     // 서버 push-to-start 로 앱 밖에서 시작된 카드도 토큰을 받는다.
+    // 카드는 한 지점만 둔다(앱 start 와 같은 규칙): 새 카드가 생기면 다른 지점 카드를 닫아,
+    // 토큰 릴레이가 지점마다가 아니라 종류마다 하나만 들고 있어도 서버가 맞는 카드로 보낸다.
     observeTasks.append(Task { @MainActor [weak self] in
       for await activity in Activity<GoscaUseAttributes>.activityUpdates {
+        await Self.endAll(except: activity.attributes.pstore)
         self?.watchActivityToken(activity)
       }
     })
