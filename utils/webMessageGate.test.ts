@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import fs from "node:fs";
 import {
   acceptWebMessage,
   appMsgKeyScript,
   noteKeyedWebMessage,
+  resetWebUsesKey,
   resetWebUsesKeyForTest,
 } from "./webMessageGate.ts";
 
@@ -80,4 +82,23 @@ test("앱 기능 메시지: 새 웹이 열쇠를 쓰기 시작하면 열쇠 없�
   assert.equal(legacy(KEY), true);
   assert.equal(legacy(), false);
   resetWebUsesKeyForTest();
+});
+
+test("앱 기능 메시지: 새 문서를 읽기 시작하면 열쇠 사용 여부를 다시 판단한다(열쇠가 늦은 새 문서의 기능 메시지를 버리지 않게)", () => {
+  resetWebUsesKeyForTest();
+  const feature = (key?: string) =>
+    acceptWebMessage("getLocation", OWN, START, key, KEY);
+  noteKeyedWebMessage(KEY, KEY);
+  assert.equal(feature(), false);
+  resetWebUsesKey(); // onLoadStart
+  assert.equal(feature(), true);
+  assert.equal(feature("guess"), false);
+  resetWebUsesKeyForTest();
+});
+
+test("App 은 onLoadStart 에서 열쇠 사용 여부를 초기화한다", () => {
+  const app = fs.readFileSync("App.tsx", "utf8").replace(/\r\n/g, "\n");
+  const start = app.slice(app.indexOf("onLoadStart={({ nativeEvent }) => {"));
+  const reset = start.indexOf("resetWebUsesKey();");
+  assert.ok(reset > 0 && reset < start.indexOf("onLoadProgress="));
 });

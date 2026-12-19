@@ -479,10 +479,10 @@ test("종료 시각 없는 카드는 받은 지 12시간 뒤 낡고, 안드로�
   assert.equal(n?.android?.timeoutAfter, 11 * 3600 * 1000);
 });
 
-test("서버가 시작한 라이브 액티비티도 한 지점만 남기고(다른 지점 카드 닫기) 토큰을 받는다", () => {
+test("서버가 시작한 라이브 액티비티도 그 카드 한 장만 남기고(다른 카드 닫기) 토큰을 받는다", () => {
   const mod = fs.readFileSync("modules/gosca-live-activity/ios/GoscaLiveActivityModule.swift", "utf8");
   const loop = mod.slice(mod.indexOf("Activity<GoscaUseAttributes>.activityUpdates"));
-  const endAt = loop.indexOf("endAll(except: activity.attributes.pstore)");
+  const endAt = loop.indexOf("endAll(exceptId: activity.id)");
   const watchAt = loop.indexOf("watchActivityToken(activity)");
   assert.ok(endAt > 0 && watchAt > endAt);
 });
@@ -534,4 +534,20 @@ test("아이폰: 끝났지만 화면에 남은 카드는 갱신 대상에서 빼
   const endAt = start.indexOf("await ended.end(nil, dismissalPolicy: .immediate)");
   const requestAt = start.indexOf("Activity.request(");
   assert.ok(liveAt > 0 && endAt > liveAt && requestAt > endAt);
+});
+
+test("아이폰: 같은 지점 카드가 두 장 생기면(서버 push-to-start 와 앱 start 겹침) 한 장만 남긴다", () => {
+  const mod = fs
+    .readFileSync("modules/gosca-live-activity/ios/GoscaLiveActivityModule.swift", "utf8")
+    .replace(/\r\n/g, "\n");
+  assert.ok(mod.includes("private static func endAll(exceptId id: String) async"));
+  assert.ok(mod.includes("where activity.id != id"));
+  // 새 카드가 생기면 그 카드만 남긴다
+  const updates = mod.slice(mod.indexOf("for await activity in Activity<GoscaUseAttributes>.activityUpdates"));
+  assert.ok(updates.indexOf("await Self.endAll(exceptId: activity.id)") > 0);
+  assert.ok(updates.indexOf("await Self.endAll(exceptId: activity.id)") < updates.indexOf("watchActivityToken(activity)"));
+  // 진행 중 카드를 갱신할 때도 나머지를 닫는다
+  const start = mod.slice(mod.indexOf("private func startOrUpdate"));
+  const keep = start.indexOf("await Self.endAll(exceptId: current.id)");
+  assert.ok(keep > 0 && keep < start.indexOf("await current.update(activityContent)"));
 });

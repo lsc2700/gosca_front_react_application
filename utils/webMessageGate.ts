@@ -54,7 +54,11 @@ export function appMsgKeyScript(
   return `try { if (${JSON.stringify(hosts)}.indexOf(String(location.hostname).toLowerCase()) >= 0) { window.__GOSCA_APP_MSG_KEY__ = ${JSON.stringify(key)}; } } catch (e) {}`;
 }
 
-/** 이 실행에서 회원 웹이 맞는 열쇠를 실은 메시지를 보낸 적이 있는지(새 웹). 그 뒤로 앱 기능 메시지도 열쇠를 요구한다. */
+/**
+ * 지금 문서에서 회원 웹이 맞는 열쇠를 실은 메시지를 보낸 적이 있는지(새 웹). 그 뒤로 앱 기능 메시지도 열쇠를 요구한다.
+ * 새 문서를 읽기 시작하면(onLoadStart) 다시 판단한다: 새 문서는 열쇠가 늦게 들어와 처음 몇 초는 열쇠 없이 보낼 수 있고,
+ * 웹은 앱 기능 메시지(위치·알림 권한·광고·스토어)를 두 번 실행하지 않으려고 늦은 열쇠로 다시 보내지 않는다.
+ */
 let webUsesKey = false;
 
 /** 맞는 열쇠를 실은 메시지를 받았다고 적는다 */
@@ -65,10 +69,13 @@ export function noteKeyedWebMessage(
   if (msgKey === appKey) webUsesKey = true;
 }
 
-/** 시험용 */
-export function resetWebUsesKeyForTest(): void {
+/** 새 문서를 읽기 시작할 때 부른다 */
+export function resetWebUsesKey(): void {
   webUsesKey = false;
 }
+
+/** 시험용 */
+export const resetWebUsesKeyForTest = resetWebUsesKey;
 
 /** 이 메시지를 받을지. 보낸 페이지 주소를 모르면(일부 안드로이드 초기 시점) 주소 검사는 넘어간다. */
 export function acceptWebMessage(

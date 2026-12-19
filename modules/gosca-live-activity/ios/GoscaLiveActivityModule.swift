@@ -68,6 +68,8 @@ public class GoscaLiveActivityModule: Module {
     await Self.endAll(except: pstore)
     let same = Activity<GoscaUseAttributes>.activities.filter { $0.attributes.pstore == pstore }
     if let current = same.first(where: { Self.isLive($0) }) {
+      // 같은 지점 카드가 여럿이면(서버 push-to-start 와 앱 start 가 겹침) 갱신하는 한 장만 남긴다
+      await Self.endAll(exceptId: current.id)
       await current.update(activityContent)
       return
     }
@@ -102,6 +104,14 @@ public class GoscaLiveActivityModule: Module {
     }
   }
 
+  /// 이 카드 한 장만 남기고 모두 닫는다
+  @available(iOS 16.2, *)
+  private static func endAll(exceptId id: String) async {
+    for activity in Activity<GoscaUseAttributes>.activities where activity.id != id {
+      await activity.end(nil, dismissalPolicy: .immediate)
+    }
+  }
+
   @available(iOS 16.1, *)
   private static func decodeState(_ raw: [String: Any]) throws -> GoscaUseAttributes.ContentState {
     let data = try JSONSerialization.data(withJSONObject: raw)
@@ -130,11 +140,11 @@ public class GoscaLiveActivityModule: Module {
       watchActivityToken(activity)
     }
     // 서버 push-to-start 로 앱 밖에서 시작된 카드도 토큰을 받는다.
-    // 카드는 한 지점만 둔다(앱 start 와 같은 규칙): 새 카드가 생기면 다른 지점 카드를 닫아,
-    // 토큰 릴레이가 지점마다가 아니라 종류마다 하나만 들고 있어도 서버가 맞는 카드로 보낸다.
+    // 카드는 한 장만 둔다(앱 start 와 같은 규칙): 새 카드가 생기면 다른 지점 카드도, 같은 지점의 다른 카드도 닫아,
+    // 토큰 릴레이가 하나만 들고 있는 ACTIVITY 토큰이 화면에 남은 그 카드를 가리키게 한다(옛 카드가 옛 시각으로 남지 않게).
     observeTasks.append(Task { @MainActor [weak self] in
       for await activity in Activity<GoscaUseAttributes>.activityUpdates {
-        await Self.endAll(except: activity.attributes.pstore)
+        await Self.endAll(exceptId: activity.id)
         self?.watchActivityToken(activity)
       }
     })
