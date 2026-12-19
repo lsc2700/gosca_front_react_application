@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isOwnWebUrl, ownWebOrigin, pickReloadBase, withReloadToken } from "./reloadBase.ts";
+import { isMemberWebPage, isOwnWebUrl, ownWebOrigin, pickReloadBase, withReloadToken } from "./reloadBase.ts";
 
 const START = "https://apis.gosca.co.kr/login/gosca";
 
@@ -45,4 +45,12 @@ test("앱이 여는 우리 웹 출처는 지금 우리 화면, 아니면 시작 
   assert.equal(ownWebOrigin("https://pay.toss.im/checkout", g1), "https://apis.gosca-1.co.kr");
   assert.equal(ownWebOrigin("", g1), "https://apis.gosca-1.co.kr");
   assert.equal(ownWebOrigin(null, "http://localhost:3000/login/gosca"), "http://localhost:3000");
+});
+
+test("화면 안에서 옮겨도 되는 회원 웹 화면만 고른다", () => {
+  assert.equal(isMemberWebPage("https://apis.gosca.co.kr/storeMain/G/1", START), true);
+  assert.equal(isMemberWebPage("https://apis.gosca.co.kr/api/kis/result", START), false);
+  assert.equal(isMemberWebPage("https://apis.gosca.co.kr/nfc/T", START), false);
+  assert.equal(isMemberWebPage("https://pay.toss.im/x", START), false);
+  assert.equal(isMemberWebPage("", START), false);
 });

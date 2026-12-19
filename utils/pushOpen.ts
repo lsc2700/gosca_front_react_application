@@ -80,31 +80,29 @@ export function pushOpenKey(data: PushData): string {
 export const ID_DEDUPE_MS = 10 * 60_000;
 /** messageId 가 없는 누름(라이브 카드 등)은 여러 곳에서 동시에 들어온 것만 거른다. */
 export const CONTENT_DEDUPE_MS = 3_000;
-/** 웹 준비 신호 전에 보낸 것은 이 시간 안의 것만 다시 보낸다. */
+/** 웹이 받았다고 알리지 않은 누름은 처음 보낸 때부터 이 시간 안에서만 다시 보낸다. */
 export const RESEND_WINDOW_MS = 60_000;
+/** 웹이 누름을 받으면 보내는 확인(`{ type, key }`). key 는 앱이 누름마다 붙인 ackKey. */
+export const PUSH_OPEN_ACK = "GOSCA_PUSH_OPEN_ACK";
 const MAX_HELD = 10;
 
-/** sentAt: 처음 웹에 보낸 시각. 다시 보내도 바꾸지 않아 60초 창이 늘어나지 않는다. */
-/** early: 페이지를 읽는 중(onLoadStart 뒤, onLoadEnd 전)에 보낸 것. 로드가 끝나면 한 번 더 보낸다. */
-type Sent = { data: PushData; sentAt: number; early?: boolean };
-/** firstSentAt: 이미 한 번 보냈다가 페이지가 바뀌어 다시 들고 있는 것이면 처음 보낸 시각. */
-type Held = { data: PushData; firstSentAt?: number };
+type Held = { data: PushData; ackKey: string };
+type Sent = Held & { firstSentAt: number };
 
+/**
+ * 누름을 웹에 넘기는 대기열.
+ * - 웹뷰가 페이지를 읽는 중(onLoadStart~onLoadEnd)에는 들고 있다가, 로드가 끝나거나 준비 신호(GOSCA_WEB_READY)가 오면 보낸다.
+ * - 누름마다 ackKey 를 붙여 보내고, 웹이 그 누름을 받았다고 알리면(GOSCA_PUSH_OPEN_ACK) 더 보내지 않는다.
+ * - 받았다는 알림이 없으면(읽는 중 페이지에서 사라짐, 앞 페이지가 늦게 보낸 준비 신호 등) 로드 끝·준비 신호마다
+ *   처음 보낸 지 60초 안에서 다시 보낸다. 같은 페이지의 중복은 웹이 messageId·ackKey 로 거른다.
+ * 받음 확인으로만 멈추므로, 준비 신호가 어느 페이지 것인지 몰라도 누름을 잃거나 다음 페이지로 되풀이하지 않는다.
+ */
 export class PushOpenQueue {
   private seen = new Map<string, number>();
   private waiting: Held[] = [];
   private unacked: Sent[] = [];
   private loaded = false;
-  private acked = false;
-  /**
-   * 지금 페이지의 로드가 끝났는지(onLoadEnd). 끝나기 전에 온 READY 는 앞 페이지가 늦게 보낸 것일 수 있어
-   * 그동안 보낸 것은 early 로 두었다가 로드가 끝나면 한 번 더 보낸다.
-   */
-  private loadEnded = false;
-  /** onLoadStart 뒤 READY 를 받았는지. 받았으면 그 뒤 보낸 것은 다음 페이지로 다시 넘기지 않는다(되풀이 방지). */
-  private readyWhileLoading = false;
-  /** 로드가 끝날 때 받음으로 확정한 것. 그 페이지가 뒤늦게 보내는 READY 에 한 번 더 보낸다(늦은 READY 대비). */
-  private lastChance: Sent[] = [];
+  private seq = 0;
 
   private readonly send: (data: PushData) => void;
   private readonly now: () => number;
@@ -124,82 +122,40 @@ export class PushOpenQueue {
     const ttl = data.messageId ? ID_DEDUPE_MS : CONTENT_DEDUPE_MS;
     if (prev !== undefined && now - prev < ttl) return false;
     this.seen.set(key, now);
+    this.seq += 1;
+    const held: Held = { data, ackKey: `${now.toString(36)}-${this.seq}` };
     if (this.loaded) {
-      this.deliver(data, now);
+      this.deliver(held, now);
     } else {
-      this.waiting.push({ data });
+      this.waiting.push(held);
       if (this.waiting.length > MAX_HELD) this.waiting.shift();
     }
     return true;
   }
 
-  /**
-   * 웹뷰가 새 페이지를 읽기 시작했다(onLoadStart).
-   * 준비 신호(GOSCA_WEB_READY)를 못 받은 채 넘어가면 보낸 것이 처리됐는지 모르므로,
-   * 최근(60초 안) 보낸 것을 다시 들고 있다가 새 페이지에 보낸다(중복은 웹이 messageId 로 거름).
-   * 준비 신호를 받은 페이지에서 보낸 것은 다시 넘기지 않는다(다음 페이지에서 같은 화면으로 되돌아가지 않게).
-   */
+  /** 웹뷰가 새 페이지를 읽기 시작했다(onLoadStart). 로드가 끝날 때까지 새 누름은 들고 있는다. */
   webUnloaded(): void {
-    const now = this.now();
-    const back =
-      this.acked || this.readyWhileLoading
-        ? []
-        : this.unacked
-            .filter((item) => now - item.sentAt <= RESEND_WINDOW_MS)
-            .map((item): Held => ({ data: item.data, firstSentAt: item.sentAt }));
     this.loaded = false;
-    this.loadEnded = false;
-    this.acked = false;
-    this.readyWhileLoading = false;
-    this.unacked = [];
-    this.lastChance = [];
-    if (back.length > 0) {
-      this.waiting = [...back, ...this.waiting].slice(-MAX_HELD);
-    }
   }
 
-  /** 웹뷰 로드가 끝났다(onLoadEnd). 읽는 중에 보낸 것을 한 번 더, 들고 있던 것을 보낸다. */
+  /** 웹뷰 로드가 끝났다(onLoadEnd). 받았다는 알림이 없는 것을 다시, 들고 있던 것을 보낸다. */
   webLoaded(): void {
     this.loaded = true;
-    this.loadEnded = true;
-    const now = this.now();
-    const early = this.unacked.filter(
-      (item) => item.early && now - item.sentAt <= RESEND_WINDOW_MS,
-    );
-    for (const item of this.unacked) item.early = false;
-    for (const item of early) this.send(item.data);
-    if (this.readyWhileLoading) {
-      // 읽는 중 READY 를 받았고 다 뜬 페이지에 다시 보냈다 → 받은 것으로 본다.
-      // 그 READY 가 앞 페이지 것이었으면 새 페이지가 아직 안 들을 수 있으니, 새 페이지의 READY 에 한 번 더 보낸다.
-      this.readyWhileLoading = false;
-      this.acked = true;
-      this.lastChance = early;
-      this.unacked = [];
-    }
+    this.resendUnacked();
     this.flushWaiting();
   }
 
-  /** 웹이 `GOSCA_WEB_READY` 를 보냈다. 그 전에 보낸 것을 한 번 더 보낸다. */
+  /** 웹이 `GOSCA_WEB_READY` 를 보냈다. 받았다는 알림이 없는 것을 다시, 들고 있던 것을 보낸다. */
   webReady(): void {
-    const now = this.now();
-    if (!this.loadEnded) {
-      // onLoadStart 뒤 onLoadEnd 전에 온 READY: 앞 페이지가 늦게 보낸 것일 수 있다.
-      // 보내되 early 로 두어 로드가 끝나면 한 번 더 보낸다. 안드로이드 화면 안 이동처럼
-      // onLoadEnd 가 안 오는 경우에도 이것으로 대기열이 풀린다.
-      this.loaded = true;
-      this.readyWhileLoading = true;
-      this.flushWaiting();
-      return;
-    }
     this.loaded = true;
-    this.acked = true;
-    const resend = [...this.lastChance, ...this.unacked].filter(
-      (item) => now - item.sentAt <= RESEND_WINDOW_MS,
-    );
-    this.unacked = [];
-    this.lastChance = [];
-    for (const item of resend) this.send(item.data);
+    this.resendUnacked();
     this.flushWaiting();
+  }
+
+  /** 웹이 그 누름을 받았다(GOSCA_PUSH_OPEN_ACK). */
+  webAck(ackKey: unknown): void {
+    if (typeof ackKey !== "string" || !ackKey) return;
+    this.unacked = this.unacked.filter((item) => item.ackKey !== ackKey);
   }
 
   /** 시험용: 아직 못 보낸 개수 */
@@ -207,24 +163,28 @@ export class PushOpenQueue {
     return this.waiting.length;
   }
 
+  /** 시험용: 받았다는 알림을 기다리는 개수 */
+  get unackedCount(): number {
+    return this.unacked.length;
+  }
+
+  private resendUnacked(): void {
+    const now = this.now();
+    this.unacked = this.unacked.filter((item) => now - item.firstSentAt <= RESEND_WINDOW_MS);
+    for (const item of this.unacked) this.send({ ...item.data, ackKey: item.ackKey });
+  }
+
   private flushWaiting(): void {
     const items = this.waiting;
     this.waiting = [];
     const now = this.now();
-    for (const item of items) {
-      // 처음 보낸 지 60초가 지난 것은 더 다시 보내지 않는다(READY 를 안 보내는 화면에서 이동마다 끌려가지 않게).
-      if (item.firstSentAt !== undefined && now - item.firstSentAt > RESEND_WINDOW_MS) continue;
-      this.deliver(item.data, item.firstSentAt ?? now);
-    }
+    for (const item of items) this.deliver(item, now);
   }
 
-  private deliver(data: PushData, sentAt: number): void {
-    this.send(data);
-    if (!this.acked) {
-      // 로드가 끝나기 전에 보낸 것은 읽는 중인 페이지에서 사라질 수 있어 로드가 끝나면 한 번 더 보낸다.
-      this.unacked.push(this.loadEnded ? { data, sentAt } : { data, sentAt, early: true });
-      if (this.unacked.length > MAX_HELD) this.unacked.shift();
-    }
+  private deliver(item: Held, now: number): void {
+    this.send({ ...item.data, ackKey: item.ackKey });
+    this.unacked.push({ ...item, firstSentAt: now });
+    if (this.unacked.length > MAX_HELD) this.unacked.shift();
   }
 
   private prune(now: number): void {

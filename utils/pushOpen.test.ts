@@ -49,33 +49,40 @@ test("누른 푸시 data 를 문자열 맵으로 고르고 messageId 를 넣는�
   assert.equal(normalizePushData({ aps: {} }), null);
 });
 
-test("웹이 뜨기 전 누름은 들고 있다가 onLoadEnd 뒤에 보낸다", () => {
+/** 보낸 것에서 ackKey 를 뺀 원래 data */
+function plain(d: PushData): PushData {
+  const { ackKey: _ackKey, ...rest } = d;
+  return rest;
+}
+
+test("웹이 뜨기 전 누름은 들고 있다가 onLoadEnd 뒤에 보내고, 누름마다 받음 확인용 ackKey 를 붙인다", () => {
   const { queue, sent } = makeQueue();
   assert.equal(queue.push({ type: "STORE_REVIEW", messageId: "a" }), true);
   assert.equal(sent.length, 0);
   assert.equal(queue.waitingCount, 1);
   queue.webLoaded();
-  assert.deepEqual(sent, [{ type: "STORE_REVIEW", messageId: "a" }]);
+  assert.deepEqual(plain(sent[0]), { type: "STORE_REVIEW", messageId: "a" });
+  assert.ok(sent[0].ackKey);
   assert.equal(queue.waitingCount, 0);
 });
 
 test("같은 누름이 여러 입구로 와도 한 번만 보낸다", () => {
   const { queue, sent, tick } = makeQueue();
   queue.webLoaded();
-  queue.webReady();
   assert.equal(queue.push({ type: "SEAT_EXIT", messageId: "m1" }), true);
+  queue.webAck(sent[0].ackKey);
   assert.equal(queue.push({ type: "SEAT_EXIT", messageId: "m1", title: "다른 입구" }), false);
   tick(9 * 60_000);
   assert.equal(queue.push({ type: "SEAT_EXIT", messageId: "m1" }), false);
   tick(2 * 60_000);
   assert.equal(queue.push({ type: "SEAT_EXIT", messageId: "m1" }), true);
   assert.equal(sent.length, 2);
+  assert.notEqual(sent[0].ackKey, sent[1].ackKey);
 });
 
 test("messageId 없는 누름(라이브 카드)은 잠깐 겹친 것만 거르고 다시 누르면 보낸다", () => {
   const { queue, sent, tick } = makeQueue();
   queue.webLoaded();
-  queue.webReady();
   const live = { type: "LIVE_CARD", pstore: "개발공간" };
   assert.equal(queue.push(live), true);
   assert.equal(queue.push({ ...live }), false);
@@ -84,146 +91,78 @@ test("messageId 없는 누름(라이브 카드)은 잠깐 겹친 것만 거르�
   assert.equal(sent.length, 2);
 });
 
-test("웹 준비 신호(GOSCA_WEB_READY) 전에 보낸 것은 한 번 더 보낸다", () => {
+test("웹이 받았다고 알릴 때까지 로드 끝·준비 신호마다 다시 보내고, 알리면 멈춘다", () => {
   const { queue, sent } = makeQueue();
-  queue.push({ type: "A", messageId: "1" });
   queue.webLoaded();
+  queue.push({ type: "A", messageId: "1" });
   assert.equal(sent.length, 1);
   queue.webReady();
   assert.equal(sent.length, 2);
-  assert.deepEqual(sent[1], { type: "A", messageId: "1" });
-  // 준비 뒤의 누름은 바로 한 번만
-  queue.push({ type: "B", messageId: "2" });
+  assert.equal(sent[1].ackKey, sent[0].ackKey); // 같은 누름은 같은 ackKey(웹이 거름)
+  queue.webAck(sent[0].ackKey);
+  assert.equal(queue.unackedCount, 0);
   queue.webReady();
-  assert.equal(sent.length, 3);
+  queue.webUnloaded();
+  queue.webLoaded();
+  assert.equal(sent.length, 2); // 받은 누름은 다음 페이지로 되풀이하지 않는다
 });
 
-test("오래전에 보낸 것은 준비 신호가 늦게 와도 다시 안 보낸다", () => {
+test("받았다는 알림이 없으면 처음 보낸 지 60초까지만 다시 보낸다(옛 웹·키오스크 화면)", () => {
   const { queue, sent, tick } = makeQueue();
   queue.webLoaded();
   queue.push({ type: "A", messageId: "1" });
-  tick(RESEND_WINDOW_MS + 1);
-  queue.webReady();
-  assert.equal(sent.length, 1);
-});
-
-test("준비 신호 없이 페이지가 바뀌면 보낸 것을 새 페이지에 다시 보낸다", () => {
-  const { queue, sent, tick } = makeQueue();
-  queue.webLoaded();
-  queue.push({ type: "A", messageId: "1" });
-  assert.equal(sent.length, 1);
-  queue.webUnloaded();
-  assert.equal(queue.waitingCount, 1);
-  queue.webLoaded();
-  assert.equal(sent.length, 2);
-  assert.deepEqual(sent[1], { type: "A", messageId: "1" });
-  // 준비 신호를 받은 페이지에서 보낸 것은 되돌리지 않는다.
-  queue.webReady();
-  queue.push({ type: "B", messageId: "2" });
-  queue.webUnloaded();
-  assert.equal(queue.waitingCount, 0);
-  // 60초 지난 것은 되돌리지 않는다.
-  queue.webLoaded();
-  queue.push({ type: "C", messageId: "3" });
-  tick(RESEND_WINDOW_MS + 1);
-  queue.webUnloaded();
-  assert.equal(queue.waitingCount, 0);
-});
-
-test("준비 신호를 안 보내는 화면에서 이동을 거듭해도 처음 보낸 지 60초 뒤에는 더 보내지 않는다", () => {
-  const { queue, sent, tick } = makeQueue();
-  queue.webLoaded();
-  queue.push({ type: "A", messageId: "1" });
-  for (let i = 0; i < 3; i += 1) {
+  for (let i = 0; i < 2; i += 1) {
     tick(25_000);
     queue.webUnloaded();
     queue.webLoaded();
   }
-  // 0초 처음, 25초·50초 다시 보냄. 75초에는 처음 보낸 지 60초가 지나 그만 보낸다.
-  assert.equal(sent.length, 3);
+  assert.equal(sent.length, 3); // 0초, 25초, 50초
   tick(25_000);
   queue.webUnloaded();
   queue.webLoaded();
   assert.equal(sent.length, 3);
+  assert.equal(queue.unackedCount, 0);
 });
 
-test("새 페이지를 읽는 중 앞 페이지가 늦게 보낸 READY 에 넘긴 누름은 로드가 끝나면 한 번 더 보낸다", () => {
+test("새 페이지를 읽는 중 앞 페이지가 늦게 보낸 READY 로 넘어가 사라진 누름도 새 페이지가 받을 때까지 다시 보낸다", () => {
   const { queue, sent } = makeQueue();
   queue.webLoaded();
-  queue.webReady();
-  queue.webUnloaded(); // B 페이지 읽기 시작
+  queue.webUnloaded(); // B 읽기 시작
   queue.push({ type: "A", messageId: "1" });
   assert.equal(sent.length, 0);
-  queue.webReady(); // 앞 페이지(A)의 늦은 READY
-  assert.equal(sent.length, 1); // 읽는 중인 B 에 들어가 사라질 수 있음
-  queue.webLoaded(); // B 로드 끝
-  assert.equal(sent.length, 2);
-  assert.deepEqual(sent[1], { type: "A", messageId: "1" });
-  // 로드 끝만으로는 받음 확정을 하지 않는다 → 로드 뒤 B 의 READY 에 한 번 더 보내고 확정
-  queue.webReady();
-  assert.equal(sent.length, 3);
-  queue.webUnloaded();
-  queue.webLoaded();
-  assert.equal(sent.length, 3);
-});
-
-test("읽는 중 READY 뒤 로드 전에 바로 보낸 누름도 로드가 끝나면 한 번 더 보낸다", () => {
-  const { queue, sent } = makeQueue();
-  queue.webLoaded();
-  queue.webReady();
-  queue.webUnloaded();
-  queue.webReady(); // 늦은 READY
-  queue.push({ type: "A", messageId: "1" }); // loaded 상태라 바로 보냄
+  queue.webReady(); // 앞 페이지의 늦은 READY → B 에 들어가 사라짐
   assert.equal(sent.length, 1);
-  queue.webLoaded();
+  queue.webLoaded(); // B 로드 끝(아직 리스너 없음)
   assert.equal(sent.length, 2);
+  queue.webReady(); // B 의 READY
+  assert.equal(sent.length, 3);
+  queue.webAck(sent[2].ackKey);
+  queue.webUnloaded();
+  queue.webLoaded();
+  assert.equal(sent.length, 3);
 });
 
-test("onLoadEnd 가 안 오는 화면 안 이동에서도 READY 로 대기열이 풀린다", () => {
+test("onLoadEnd 가 안 오는 화면 안 이동(안드로이드)에서도 READY 로 대기열이 풀린다", () => {
   const { queue, sent } = makeQueue();
   queue.webLoaded();
-  queue.webUnloaded(); // 안드로이드 화면 안 이동(onLoadStart 만)
+  queue.webUnloaded(); // pushState → onLoadStart 만
   queue.push({ type: "A", messageId: "1" });
+  assert.equal(sent.length, 0);
   queue.webReady();
   assert.equal(sent.length, 1);
+});
+
+test("받음 확인은 ackKey 가 같은 누름만 지운다", () => {
+  const { queue, sent } = makeQueue();
+  queue.webLoaded();
+  queue.push({ type: "A", messageId: "1" });
   queue.push({ type: "B", messageId: "2" });
-  assert.equal(sent.length, 2);
-});
-
-test("로드 끝 전에 READY 를 보낸 페이지에서 연 누름은 다음 페이지로 되풀이하지 않는다", () => {
-  const { queue, sent } = makeQueue();
-  queue.webUnloaded(); // 앱 처음 실행: 페이지 읽기 시작
-  queue.push({ type: "A", messageId: "1" });
-  queue.webReady(); // 웹이 load 전에 READY
-  queue.webLoaded();
-  assert.equal(sent.length, 2); // READY 때 1번, 로드 끝에 1번(웹이 messageId 로 거름)
-  queue.webUnloaded(); // 60초 안에 다른 페이지로 이동
-  queue.webLoaded();
+  queue.webAck(sent[0].ackKey);
+  queue.webAck(undefined);
+  queue.webAck("");
+  assert.equal(queue.unackedCount, 1);
   queue.webReady();
-  assert.equal(sent.length, 2);
-});
-
-test("안드로이드 화면 안 이동(onLoadEnd 없음) 뒤 READY 로 연 누름은 다음 이동 때 되풀이하지 않는다", () => {
-  const { queue, sent } = makeQueue();
-  queue.webLoaded();
-  queue.webReady();
-  queue.webUnloaded(); // pushState
-  queue.webReady();
-  queue.push({ type: "A", messageId: "1" });
-  assert.equal(sent.length, 1);
-  queue.webUnloaded();
-  queue.webLoaded();
-  assert.equal(sent.length, 1);
-});
-
-test("새 페이지를 읽기 시작하면 다시 들고 있는다", () => {
-  const { queue, sent } = makeQueue();
-  queue.webLoaded();
-  queue.webUnloaded();
-  queue.push({ type: "A", messageId: "1" });
-  assert.equal(sent.length, 0);
-  queue.webLoaded();
-  assert.equal(sent.length, 1);
+  assert.deepEqual(plain(sent[2]), { type: "B", messageId: "2" });
 });
 
 test("웹 스크립트는 GOSCA_PUSH_OPEN 에 data 전체를 싣고, 쪽지면 옛 이벤트도 붙인다", () => {

@@ -47,6 +47,14 @@ export function ownWebOrigin(current: string | null | undefined, startUrl: strin
   return matched ? matched[1] : "https://apis.gosca.co.kr";
 }
 
+/**
+ * 앱이 화면 안에서 옮겨도 되는 회원 웹 화면인지(우리 회원 웹이고, 서버 API·결제 결과·입실 화면이 아님).
+ * 아니면 링크(스티커·라이브 카드)는 우리 웹을 새로 띄워 연다.
+ */
+export function isMemberWebPage(current: string | null | undefined, startUrl: string): boolean {
+  return !!current && isOwnWebUrl(current, startUrl) && isReloadablePage(current);
+}
+
 export function pickReloadBase(current: string | null | undefined, startUrl: string): string {
   if (current && isOwnWebUrl(current, startUrl) && isReloadablePage(current)) return current;
   return startUrl;

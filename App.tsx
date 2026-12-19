@@ -36,6 +36,7 @@ import * as Notifications from "expo-notifications";
 import {
   buildPushOpenScript,
   PushOpenQueue,
+  PUSH_OPEN_ACK,
   type PushData,
 } from "./utils/pushOpen";
 import {
@@ -87,7 +88,7 @@ import {
 } from "./utils/recoverDeadWebView";
 import Constants from "expo-constants";
 import { handleNfcWebMessage } from "./utils/nfcTagToken";
-import { isOwnWebUrl, ownWebOrigin, pickReloadBase, withReloadToken } from "./utils/reloadBase";
+import { isMemberWebPage, ownWebOrigin, pickReloadBase, withReloadToken } from "./utils/reloadBase";
 import { acceptNfcLink, nfcLinkToken, type RecentNfcLink } from "./utils/nfcLink";
 import { ensureNfcEnabled, injectNfcToWeb, prepareNfcScan, prepareNfcWrite, releaseNfc, subscribeGoscaNfc } from "./utils/goscaNfc";
 
@@ -270,7 +271,7 @@ export default function App() {
       const path = `/nfc/${encodeURIComponent(token)}`;
       // 링크는 언제나 입실 화면(NfcEnterPage)으로 연다. 로그인이 필요하면 그 화면이 로그인 뒤 돌아오게 한다.
       // 우리 웹이 떠 있으면 그 화면에서 옮기고, 결제 PG 같은 바깥 화면이면 우리 웹을 새로 연다.
-      if (pageShownRef.current && webviewRef.current && isOwnWebUrl(currentUriRef.current, url)) {
+      if (pageShownRef.current && webviewRef.current && isMemberWebPage(currentUriRef.current, url)) {
         webviewRef.current.injectJavaScript(
           `(function(){try{location.assign(${JSON.stringify(path)});}catch(e){}})();true;`,
         );
@@ -285,7 +286,7 @@ export default function App() {
       if (!pstore) return true;
       const path = liveWebPath(pstore);
       // 바깥 화면(결제 PG 등)에서 상대 주소로 옮기면 그 도메인으로 가므로 우리 웹일 때만 화면 안에서 옮긴다.
-      if (pageShownRef.current && webviewRef.current && isOwnWebUrl(currentUriRef.current, url)) {
+      if (pageShownRef.current && webviewRef.current && isMemberWebPage(currentUriRef.current, url)) {
         webviewRef.current.injectJavaScript(
           `(function(){try{var p=${JSON.stringify(path)};if(location.pathname+location.search!==p){location.assign(p);}}catch(e){}})();true;`,
         );
@@ -867,6 +868,11 @@ export default function App() {
                   write: prepareNfcWrite,
                 })
               ) {
+                return;
+              }
+              if (parsed.type === PUSH_OPEN_ACK) {
+                // 웹이 그 누름을 받았다 → 더 다시 보내지 않는다
+                pushOpenQueueRef.current?.webAck((parsed as { key?: unknown }).key);
                 return;
               }
               if (parsed.type === "GOSCA_WEB_READY") {
