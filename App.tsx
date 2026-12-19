@@ -1243,6 +1243,9 @@ export default function App() {
             );
             // 곧 다시 띄우면 오류 화면을 잠깐도 보이지 않는다. 아니면 renderError(연결 안내)가 뜬다.
             if (action === "remount") syntheticEvent.preventDefault();
+            // 웹뷰는 오류 뒤 onLoadEnd 도 부른다. 그때 「화면이 그려졌다」로 기록하지 않게 표시한다
+            // (그러면 조용한 재시도 횟수·15초 감시가 초기화돼 다시 띄운 뒤 멈춰도 안내가 안 뜬다).
+            loadFailedRef.current = true;
           }}
           renderError={() => (
             <ConnectionLostScreen onRetry={retryAfterLoadError} />
