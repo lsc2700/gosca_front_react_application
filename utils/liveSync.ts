@@ -114,7 +114,7 @@ async function applyIos(
   }
   // 백그라운드에서는 새로 시작할 수 없다(서버 push-to-start 가 맡음). 있는 카드만 갱신한다.
   if (fromBackground || !live.pstore) {
-    await LiveActivity.update(state);
+    await LiveActivity.update(live.pstore, state);
     return;
   }
   await LiveActivity.start(live.pstore, state);

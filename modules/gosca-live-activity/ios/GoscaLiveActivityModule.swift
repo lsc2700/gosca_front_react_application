@@ -26,10 +26,18 @@ public class GoscaLiveActivityModule: Module {
       try await self.startOrUpdate(pstore: pstore, raw: state)
     }
 
-    AsyncFunction("update") { (state: [String: Any]) async throws -> Void in
+    /// 그 지점 카드만 갱신한다. 지점을 모르면 카드가 하나뿐일 때만 갱신한다(다른 지점 카드를 덮지 않게).
+    AsyncFunction("update") { (pstore: String?, state: [String: Any]) async throws -> Void in
       guard #available(iOS 16.2, *) else { return }
       let content = try Self.decodeState(state)
-      for activity in Activity<GoscaUseAttributes>.activities {
+      let all = Activity<GoscaUseAttributes>.activities
+      let targets: [Activity<GoscaUseAttributes>]
+      if let pstore, !pstore.isEmpty {
+        targets = all.filter { $0.attributes.pstore == pstore }
+      } else {
+        targets = all.count == 1 ? all : []
+      }
+      for activity in targets {
         await activity.update(ActivityContent(state: content, staleDate: Self.staleDate(content)))
       }
     }

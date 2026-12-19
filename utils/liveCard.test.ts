@@ -17,6 +17,7 @@ import {
   decideLive,
   planAndroidLive,
   WEB_AFTER_PUSH_GRACE_SEC,
+  WEB_RESPONSE_SLACK_SEC,
   type StoredLive,
 } from "./liveCard.ts";
 import {
@@ -427,6 +428,24 @@ test("웹 값은 서버 푸시 직후 30초 동안 상태를 바꾸지 못한다
   // 웹 값의 시각(응답 시각)이 퇴실 END 푸시보다 늦어도 END 는 받는다
   const lateWeb = decideLive(null, parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 + 5 })!, "web", T0 + 5)!;
   assert.equal(decideLive(lateWeb, parseLive({ state: "END", pstore: "A", updatedAt: T0 + 4 })!, "push", T0 + 6)?.state, "END");
+});
+
+test("웹 카드 위에 늦게 온 옛 퇴실 END 는 지금 이용 카드를 닫지 못한다", () => {
+  // 10:00 퇴실 → 10:05 같은 좌석 재입실, 웹이 IN_USE(startAt 10:05)를 저장. 10:00 END 푸시가 늦게 온다.
+  const web = decideLive(
+    null,
+    parseLive({ state: "IN_USE", pstore: "A", key: "12", startAt: T0 + 300, updatedAt: T0 + 420 })!,
+    "web",
+    T0 + 420,
+  )!;
+  assert.equal(decideLive(web, parseLive({ state: "END", pstore: "A", key: "12", updatedAt: T0 })!, "push", T0 + 600), null);
+  // 시작 시각을 몰라도 웹 응답보다 2분 넘게 앞선 END 는 옛 퇴실이다
+  const noStart = decideLive(null, parseLive({ state: "IN_USE", pstore: "A", updatedAt: T0 + 420 })!, "web", T0 + 420)!;
+  assert.equal(decideLive(noStart, parseLive({ state: "END", pstore: "A", updatedAt: T0 + 420 - WEB_RESPONSE_SLACK_SEC - 1 })!, "push", T0 + 600), null);
+  assert.equal(decideLive(noStart, parseLive({ state: "END", pstore: "A", updatedAt: T0 + 420 - WEB_RESPONSE_SLACK_SEC })!, "push", T0 + 600)?.state, "END");
+  // 지금 이용 뒤의 퇴실, 시각 없는 END 는 받는다
+  assert.equal(decideLive(web, parseLive({ state: "END", pstore: "A", key: "12", updatedAt: T0 + 900 })!, "push", T0 + 900)?.state, "END");
+  assert.equal(decideLive(web, parseLive({ state: "END", pstore: "A", key: "12" })!, "push", T0 + 900)?.state, "END");
 });
 
 test("웹 END 뒤 늦게 온 옛 푸시는 카드를 되살리지 못한다", () => {

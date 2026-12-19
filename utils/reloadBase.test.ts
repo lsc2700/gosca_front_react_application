@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isOwnWebUrl, pickReloadBase, withReloadToken } from "./reloadBase.ts";
+import { isOwnWebUrl, ownWebOrigin, pickReloadBase, withReloadToken } from "./reloadBase.ts";
 
 const START = "https://apis.gosca.co.kr/login/gosca";
 
@@ -29,4 +29,13 @@ test("새로고침 표시는 하나만 붙고 쿼리·해시·경로를 그대�
   // 여러 번 눌러도 길이가 늘지 않는다
   assert.equal(withReloadToken(once, 2), "https://apis.gosca.co.kr/storeMain/G/1?tab=my&_gosca_reload=2#top");
   assert.equal(withReloadToken("https://a.gosca.co.kr/x?_gosca_reload=5&a=1&_gosca_reload", 3), "https://a.gosca.co.kr/x?a=1&_gosca_reload=3");
+});
+
+test("앱이 여는 우리 웹 출처는 지금 우리 화면, 아니면 시작 주소를 따른다", () => {
+  const g1 = "https://apis.gosca-1.co.kr/login/gosca";
+  assert.equal(ownWebOrigin("https://apis.gosca-1.co.kr/storeMain/G/1", g1), "https://apis.gosca-1.co.kr");
+  // 결제 PG 화면이면 시작 주소(그 빌드의 웹) 출처
+  assert.equal(ownWebOrigin("https://pay.toss.im/checkout", g1), "https://apis.gosca-1.co.kr");
+  assert.equal(ownWebOrigin("", g1), "https://apis.gosca-1.co.kr");
+  assert.equal(ownWebOrigin(null, "http://localhost:3000/login/gosca"), "http://localhost:3000");
 });

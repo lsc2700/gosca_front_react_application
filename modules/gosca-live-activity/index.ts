@@ -11,7 +11,7 @@ export type LiveActivityTokenEvent = {
 type NativeLiveActivity = {
   isSupported: () => boolean;
   start: (pstore: string, state: GoscaUseContentState) => Promise<void>;
-  update: (state: GoscaUseContentState) => Promise<void>;
+  update: (pstore: string | null, state: GoscaUseContentState) => Promise<void>;
   end: (pstore: string | null) => Promise<void>;
   addListener: (
     event: "onPushToStartToken" | "onActivityToken",
@@ -40,8 +40,12 @@ export async function start(
   await native()?.start(pstore, state);
 }
 
-export async function update(state: GoscaUseContentState): Promise<void> {
-  await native()?.update(state);
+/** 그 지점 카드만 갱신한다. pstore 가 없으면 카드가 하나뿐일 때만 갱신한다. */
+export async function update(
+  pstore: string | null | undefined,
+  state: GoscaUseContentState,
+): Promise<void> {
+  await native()?.update(pstore || null, state);
 }
 
 /** pstore 를 주면 그 지점 카드만, 없으면 모든 카드를 닫는다. */

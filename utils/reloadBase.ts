@@ -31,6 +31,16 @@ function isReloadablePage(href: string): boolean {
   }
 }
 
+/**
+ * 앱이 직접 열 우리 웹의 출처(scheme://host). 지금 화면이 우리 웹이면 그 출처, 아니면(결제 PG 화면 등)
+ * 시작 주소의 출처. gosca-1 빌드·USB 디버그 빌드도 그 빌드의 웹으로 연다(2026-12-19).
+ */
+export function ownWebOrigin(current: string | null | undefined, startUrl: string): string {
+  const base = current && isOwnWebUrl(current, startUrl) ? current : startUrl;
+  const matched = base.match(/^(https?:\/\/[^/?#]+)/i);
+  return matched ? matched[1] : "https://apis.gosca.co.kr";
+}
+
 export function pickReloadBase(current: string | null | undefined, startUrl: string): string {
   if (current && isOwnWebUrl(current, startUrl) && isReloadablePage(current)) return current;
   return startUrl;

@@ -87,7 +87,7 @@ import {
 } from "./utils/recoverDeadWebView";
 import Constants from "expo-constants";
 import { handleNfcWebMessage } from "./utils/nfcTagToken";
-import { pickReloadBase, withReloadToken } from "./utils/reloadBase";
+import { isOwnWebUrl, ownWebOrigin, pickReloadBase, withReloadToken } from "./utils/reloadBase";
 import { ensureNfcEnabled, injectNfcToWeb, prepareNfcScan, prepareNfcWrite, releaseNfc, subscribeGoscaNfc } from "./utils/goscaNfc";
 
 interface navType {
@@ -258,10 +258,9 @@ export default function App() {
       } catch {
         /* 토큰 그대로 연다 */
       }
-      const origin =
-        __DEV__ || usbLocal ? "http://localhost:3000" : "https://apis.gosca.co.kr";
-      const next = `${origin}/nfc/${encodeURIComponent(token)}`;
-      if (pageShownRef.current && webviewRef.current) {
+      const next = `${ownWebOrigin(currentUriRef.current, url)}/nfc/${encodeURIComponent(token)}`;
+      // 우리 웹이 떠 있으면 그 화면에 태그를 넘기고, 결제 PG 같은 바깥 화면이면 우리 웹을 새로 연다.
+      if (pageShownRef.current && webviewRef.current && isOwnWebUrl(currentUriRef.current, url)) {
         injectNfcToWeb(webviewRef.current, { action: "tag", url: next });
         return;
       }
@@ -276,17 +275,14 @@ export default function App() {
       if (pstore == null) return false;
       if (!pstore) return true;
       const path = liveWebPath(pstore);
-      if (pageShownRef.current && webviewRef.current) {
+      // 바깥 화면(결제 PG 등)에서 상대 주소로 옮기면 그 도메인으로 가므로 우리 웹일 때만 화면 안에서 옮긴다.
+      if (pageShownRef.current && webviewRef.current && isOwnWebUrl(currentUriRef.current, url)) {
         webviewRef.current.injectJavaScript(
           `(function(){try{var p=${JSON.stringify(path)};if(location.pathname+location.search!==p){location.assign(p);}}catch(e){}})();true;`,
         );
         return true;
       }
-      let origin = "https://apis.gosca.co.kr";
-      const base = currentUriRef.current || url;
-      const matched = base.match(/^(https?:\/\/[^/?#]+)/i);
-      if (matched) origin = matched[1];
-      const next = `${origin}${path}`;
+      const next = `${ownWebOrigin(currentUriRef.current, url)}${path}`;
       currentUriRef.current = next;
       setWebViewSession((prev) =>
         prev.uri === next ? prev : { key: prev.key + 1, uri: next },

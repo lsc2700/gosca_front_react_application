@@ -147,6 +147,26 @@ export type LiveSource = "push" | "web";
 /** 저장해 두는 카드 값. END 도 지우지 않고 남겨, 늦게 온 옛 값이 카드를 되살리지 못하게 한다. */
 export type StoredLive = Live & { source?: LiveSource; receivedAt?: number };
 
+/**
+ * 웹 값의 updatedAt(서버가 응답을 만든 시각)이 그 응답에 담긴 상태보다 늦을 수 있는 폭(초).
+ * 이보다 더 오래된 END 푸시는 웹이 본 이용보다 앞선 옛 퇴실이다.
+ */
+export const WEB_RESPONSE_SLACK_SEC = 120;
+
+/**
+ * 웹 저장값 위에 온 END 푸시를 받을지. 시각을 모르면 받는다(퇴실을 놓치지 않게).
+ * 지금 이용을 시작한 시각보다 앞서거나, 웹이 응답을 만든 시각보다 한참 앞선 END 는 늦게 온 옛 퇴실이라 받지 않는다.
+ */
+function acceptEndOverWeb(prev: StoredLive, next: Live): boolean {
+  if (next.updatedAt == null) return true;
+  if (prev.state !== "END") {
+    const starts = [prev.startAt, prev.todayStartAt].filter((v): v is number => v != null);
+    if (starts.length && next.updatedAt < Math.max(...starts)) return false;
+  }
+  if (prev.updatedAt != null && next.updatedAt < prev.updatedAt - WEB_RESPONSE_SLACK_SEC) return false;
+  return true;
+}
+
 /** 서버 푸시를 받은 뒤 이 시간 안의 웹 값은 상태를 바꾸지 못한다(초). */
 export const WEB_AFTER_PUSH_GRACE_SEC = 30;
 
@@ -154,7 +174,8 @@ export const WEB_AFTER_PUSH_GRACE_SEC = 30;
  * 들어온 live 를 반영할지 정하고, 저장할 값을 돌려준다(null = 무시).
  *
  * - 서버 푸시(source "push"): updatedAt 은 서버 사건 시각. 저장값(푸시·웹 모두)과 updatedAt 으로 순서를 가린다.
- *   웹 값의 updatedAt 은 서버가 /api/user/pass 응답을 만든 시각이라, 웹 저장값 위의 END 푸시는 언제나 받는다.
+ *   웹 값의 updatedAt 은 서버가 /api/user/pass 응답을 만든 시각이라, 웹 저장값 위의 END 푸시는 그 차이(2분) 안이면 받고,
+ *   지금 이용 시작보다 앞선 END 는 받지 않는다.
  *   둘 중 하나라도 시각이 없으면 새 값으로 본다.
  * - 웹(GOSCA_LIVE_SYNC): updatedAt 이 응답을 만든 시각(사건 시각 아님)이라 서버 푸시와 비교하지 않는다. 웹 값은 /api/user/pass 를
  *   받은 그때의 서버 상태라 대개 맞지만, 그 요청이 서버 사건(입실·퇴실) 직전에 나간 응답일 수 있다.
@@ -170,11 +191,15 @@ export function decideLive(
 ): StoredLive | null {
   if (isForeignEnd(prev, next)) return null;
   if (source === "push") {
-    // 웹 값의 updatedAt 은 서버가 응답을 만든 시각이라 사건 시각인 푸시보다 늦을 수 있다.
-    // → 웹 저장값 위의 END 푸시는 시각과 관계없이 받는다(퇴실을 놓치지 않게).
+    // 웹 값의 updatedAt 은 서버가 응답을 만든 시각이라 사건 시각인 푸시보다 조금 늦을 수 있다.
+    // → 웹 저장값 위의 END 푸시는 그 폭(WEB_RESPONSE_SLACK_SEC) 안이면 받는다(퇴실을 놓치지 않게).
+    //   지금 이용 시작보다 앞선 END 처럼 늦게 온 옛 퇴실은 받지 않는다(acceptEndOverWeb).
     //   그 밖에는 웹 저장값과도 순서를 가린다(퇴실 뒤 늦게 온 옛 푸시가 카드를 되살리지 않게, 2026-12-19).
-    const endOverWeb = prev?.source === "web" && next.state === "END";
-    if (!endOverWeb && !shouldApplyLive(prev, next)) return null;
+    if (prev?.source === "web" && next.state === "END") {
+      if (!acceptEndOverWeb(prev, next)) return null;
+    } else if (!shouldApplyLive(prev, next)) {
+      return null;
+    }
     // 웹 END 는 서버 시각을 몰라 직전 값의 시각을 이었다 → 같은 시각의 푸시는 그 옛 사건이므로 받지 않는다.
     if (
       prev?.source === "web" &&
