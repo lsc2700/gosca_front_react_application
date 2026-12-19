@@ -22,9 +22,9 @@ test("로그인: 다른 사람이면 카드를 닫고, 같은 사람이 다시 �
   assert.equal(a.clear, false);
   assert.equal(ownerOnLogin(a.next, 1).clear, false);
   assert.equal(ownerOnLogin(a.next, 2).clear, true);
-  // 로그아웃으로 이미 닫았으면 다시 닫지 않고 막힘을 푼다
+  // 로그아웃 상태에서 로그인하면 그 사이 뜬 앞 사용자 카드를 닫고 막힘을 푼다
   const b = ownerOnLogin(ownerOnLogout(), 2);
-  assert.equal(b.clear, false);
+  assert.equal(b.clear, true);
   assert.equal(ownerAcceptLive(b.next, "push").accept, true);
 });
 
