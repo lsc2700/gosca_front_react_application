@@ -148,6 +148,26 @@ export async function syncLive(
   });
 }
 
+/**
+ * 로그아웃·다른 계정 로그인(웹 GOSCA_LIVE_CLEAR): 앞 사용자의 카드·예약·라이브 액티비티를 모두 닫고 저장값을 지운다.
+ * 다음 사용자의 카드는 웹 이용 현황·서버 푸시로 다시 뜬다.
+ */
+export async function clearAllLive(): Promise<void> {
+  await liveSerial(async () => {
+    try {
+      await AsyncStorage.removeItem(STORE_KEY);
+      if (Platform.OS === "android") {
+        await notifee.cancelTriggerNotification(LIVE_CARD_ID);
+        await notifee.cancelNotification(LIVE_CARD_ID);
+      } else if (Platform.OS === "ios") {
+        await LiveActivity.end();
+      }
+    } catch (e) {
+      console.warn("[gosca] live clear failed", e);
+    }
+  });
+}
+
 /** 푸시 data 에 live 가 있으면 반영 */
 export async function syncLiveFromPush(
   data: Record<string, unknown> | undefined | null,

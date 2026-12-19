@@ -47,6 +47,7 @@ import {
   takeRememberedPushOpens,
 } from "./utils/pushOpenNative";
 import {
+  clearAllLive,
   startLiveCardTicker,
   syncLive,
   syncLiveFromPush,
@@ -185,6 +186,8 @@ export default function App() {
     Platform.OS === "android" ? keyboardBottomPadding(keyboardHeight) : 0;
   useEffect(() => {
     return subscribeGoscaNfc((event) => {
+      // 입실 토큰이 든 태그는 회원 웹에만 넣는다(결제 PG 같은 바깥 페이지가 떠 있으면 버림)
+      if (!isOwnWebUrl(currentUriRef.current || url, url)) return;
       // scan-unsupported·scan-dismissed 도 넘긴다 → 웹이 20초 기다리지 않고 바로 안내한다.
       injectNfcToWeb(webviewRef.current, event);
     });
@@ -277,6 +280,32 @@ export default function App() {
     },
     [isOwnPage],
   );
+  /** 마지막 onLoadStart 시각(onLoadEnd 가 오면 0). 끝나지 않고 취소된 이동을 알아보는 데 쓴다. */
+  const loadPendingSinceRef = useRef(0);
+  /** 이번 로드에서 열쇠 확인을 처음으로 돌렸는지 */
+  const gateResetForLoadRef = useRef(false);
+  /**
+   * 대기열을 지금 떠 있는 페이지 기준으로 다시 맞춘다.
+   * 아이폰은 앱으로 넘어가는 링크(카카오 등)·취소된 이동이 onLoadStart 만 보내고 onLoadEnd 를 보내지 않아
+   * 누름이 읽는 중 상태에 갇힐 수 있다(취소 오류 -999 는 onError 도 없음).
+   */
+  const resyncQueuesToCurrentPage = useCallback(() => {
+    loadPendingSinceRef.current = 0;
+    const href = currentUriRef.current;
+    const own = isOwnWebUrl(href || url, url);
+    if (own) injectAppMsgKey(href);
+    pushOpenQueueRef.current?.webLoaded(own, href);
+    liveTokenRelayRef.current?.webLoaded(own);
+  }, [injectAppMsgKey]);
+  useEffect(() => {
+    // 앱으로 돌아왔는데 2초 넘게 읽기가 끝나지 않았으면 취소된 이동으로 보고 다시 맞춘다
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      const since = loadPendingSinceRef.current;
+      if (since && Date.now() - since > 2000) resyncQueuesToCurrentPage();
+    });
+    return () => sub.remove();
+  }, [resyncQueuesToCurrentPage]);
   /** FCM 토큰은 회원 웹이 떠 있을 때만 넣는다(결제 PG 등 바깥 페이지 제외). 회원 웹이 다시 뜨면 onLoadEnd 가 넣는다. */
   const injectFcmToOwnWeb = useCallback(
     (token: string | null) => {
@@ -610,7 +639,7 @@ export default function App() {
       appStateSub?.remove();
       pushListenerUnsub();
     };
-  }, [openFromPush, setDevicePushToken]);
+  }, [openFromPush, setDevicePushToken, injectFcmToOwnWeb]);
 
   const close = () => {
     Alert.alert("종료하시겠어요?", "확인을 누르면 종료합니다.", [
@@ -970,6 +999,11 @@ export default function App() {
                 });
                 return;
               }
+              if (parsed.type === "GOSCA_LIVE_CLEAR") {
+                // 로그아웃·다른 계정 로그인: 앞 사용자의 이용 현황 카드를 닫는다
+                void clearAllLive();
+                return;
+              }
               if (parsed.type === "GOSCA_HARD_RELOAD") {
                 reloadFreshWeb();
                 return;
@@ -1129,7 +1163,10 @@ export default function App() {
           }}
           onLoadStart={({ nativeEvent }) => {
             const loadingOwnWeb = isOwnPage(nativeEvent.url);
-            webMessageGateRef.current.reset();
+            loadPendingSinceRef.current = Date.now();
+            // 열쇠 확인은 새 문서를 실제로 읽을 때(onLoadProgress) 처음으로 돌린다.
+            // 안드로이드는 화면 안 이동(pushState)에도 onLoadStart 를 보내므로 여기서 돌리면 같은 문서인데 풀린다.
+            gateResetForLoadRef.current = false;
             // 안드로이드 웹뷰는 화면 안 이동(pushState)에도 onLoadStart 를 보내고 onLoadEnd 는 보내지 않아 대기열이 멈춘다.
             // 회원 웹(webReadyResend, 2026-12-19 운영)이 화면 안 이동 뒤·앱 복귀 때 GOSCA_WEB_READY 를 다시 보내 풀어 준다.
             liveTokenRelayRef.current?.webUnloaded(loadingOwnWeb);
@@ -1142,6 +1179,10 @@ export default function App() {
             armLoadWatch();
           }}
           onLoadProgress={({ nativeEvent }) => {
+            if (nativeEvent.progress < 1 && !gateResetForLoadRef.current) {
+              gateResetForLoadRef.current = true;
+              webMessageGateRef.current.reset();
+            }
             if (!hasWebViewPainted(nativeEvent.progress)) return;
             injectAppMsgKey(nativeEvent.url);
             pageShownRef.current = true;
@@ -1195,7 +1236,13 @@ export default function App() {
             clearRecoveryTimer();
             const description = (event.nativeEvent as { description?: string })
               .description;
-            if (loadFailedRef.current && description) return;
+            loadPendingSinceRef.current = 0;
+            gateResetForLoadRef.current = false;
+            if (loadFailedRef.current && description) {
+              // 읽기 실패: 대기열이 읽는 중 상태로 멈추지 않게 지금 떠 있는 페이지 기준으로 다시 맞춘다
+              resyncQueuesToCurrentPage();
+              return;
+            }
             loadFailedRef.current = false;
             pageShownRef.current = true;
             quietReloadsRef.current = 0;
