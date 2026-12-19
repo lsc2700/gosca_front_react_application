@@ -55,9 +55,9 @@ export function appMsgKeyScript(
 }
 
 /**
- * 지금 문서에서 회원 웹이 맞는 열쇠를 실은 메시지를 보낸 적이 있는지(새 웹). 그 뒤로 앱 기능 메시지도 열쇠를 요구한다.
- * 새 문서를 읽기 시작하면(onLoadStart) 다시 판단한다: 새 문서는 열쇠가 늦게 들어와 처음 몇 초는 열쇠 없이 보낼 수 있고,
- * 웹은 앱 기능 메시지(위치·알림 권한·광고·스토어)를 두 번 실행하지 않으려고 늦은 열쇠로 다시 보내지 않는다.
+ * 이 실행에서 회원 웹이 맞는 열쇠를 실은 메시지를 보낸 적이 있는지(새 웹). 그 뒤로 앱 기능 메시지도 열쇠를 요구한다.
+ * 안드로이드는 화면 안 이동에도 onLoadStart 가 와 새 문서를 가려낼 수 없으므로 실행 동안 유지한다.
+ * 새 문서에서 열쇠가 늦어 열쇠 없이 나간 기능 메시지는 웹이 같은 msgId 로 열쇠를 실어 다시 보낸다(firstWebMessage 로 한 번만 실행).
  */
 let webUsesKey = false;
 
@@ -69,13 +69,30 @@ export function noteKeyedWebMessage(
   if (msgKey === appKey) webUsesKey = true;
 }
 
-/** 새 문서를 읽기 시작할 때 부른다 */
-export function resetWebUsesKey(): void {
+/** 시험용 */
+export function resetWebUsesKeyForTest(): void {
   webUsesKey = false;
+  seenMsgIds.clear();
 }
 
-/** 시험용 */
-export const resetWebUsesKeyForTest = resetWebUsesKey;
+/** 이미 받은 웹 메시지 번호(최근 것만). 웹이 열쇠 없이 보낸 것을 늦은 열쇠로 다시 보낼 때 같은 번호를 단다. */
+const seenMsgIds = new Set<string>();
+const SEEN_MSG_IDS_MAX = 200;
+
+/**
+ * 받은(acceptWebMessage 를 통과한) 메시지가 처음인지. 번호가 없으면 언제나 처음으로 본다.
+ * 열쇠 없이 나간 것을 앱이 이미 받았으면, 열쇠를 실어 다시 온 같은 번호는 실행하지 않는다(스토어·공유 두 번 열기 막기).
+ */
+export function firstWebMessage(msgId: unknown): boolean {
+  if (typeof msgId !== "string" || !msgId) return true;
+  if (seenMsgIds.has(msgId)) return false;
+  seenMsgIds.add(msgId);
+  if (seenMsgIds.size > SEEN_MSG_IDS_MAX) {
+    const oldest = seenMsgIds.values().next().value;
+    if (oldest !== undefined) seenMsgIds.delete(oldest);
+  }
+  return true;
+}
 
 /** 이 메시지를 받을지. 보낸 페이지 주소를 모르면(일부 안드로이드 초기 시점) 주소 검사는 넘어간다. */
 export function acceptWebMessage(

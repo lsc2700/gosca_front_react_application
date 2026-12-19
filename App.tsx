@@ -108,8 +108,8 @@ import {
   acceptWebMessage,
   APP_MSG_KEY,
   appMsgKeyScript,
+  firstWebMessage,
   noteKeyedWebMessage,
-  resetWebUsesKey,
 } from "./utils/webMessageGate";
 import {
   ensureNfcEnabled,
@@ -957,6 +957,9 @@ export default function App() {
               )
                 return;
               noteKeyedWebMessage((parsed as { msgKey?: unknown }).msgKey);
+              // 열쇠 없이 받은 것을 웹이 열쇠를 실어 다시 보낸 경우(같은 msgId)는 한 번만 실행한다.
+              if (!firstWebMessage((parsed as { msgId?: unknown }).msgId))
+                return;
               if (
                 handleNfcWebMessage(parsed, {
                   ensure: ensureNfcEnabled,
@@ -1184,8 +1187,6 @@ export default function App() {
           onLoadStart={({ nativeEvent }) => {
             const loadingOwnWeb = isOwnPage(nativeEvent.url);
             loadPendingSinceRef.current = Date.now();
-            // 새 문서는 열쇠가 늦을 수 있으니 열쇠 사용 여부를 문서마다 다시 판단한다(앞 문서 기준으로 기능 메시지를 버리지 않게)
-            resetWebUsesKey();
             // 안드로이드 웹뷰는 화면 안 이동(pushState)에도 onLoadStart 를 보내고 onLoadEnd 는 보내지 않아 대기열이 멈춘다.
             // 회원 웹(webReadyResend, 2026-12-19 운영)이 화면 안 이동 뒤·앱 복귀 때 GOSCA_WEB_READY 를 다시 보내 풀어 준다.
             liveTokenRelayRef.current?.webUnloaded(loadingOwnWeb);

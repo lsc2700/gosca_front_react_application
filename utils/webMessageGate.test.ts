@@ -5,7 +5,7 @@ import {
   acceptWebMessage,
   appMsgKeyScript,
   noteKeyedWebMessage,
-  resetWebUsesKey,
+  firstWebMessage,
   resetWebUsesKeyForTest,
 } from "./webMessageGate.ts";
 
@@ -84,21 +84,28 @@ test("앱 기능 메시지: 새 웹이 열쇠를 쓰기 시작하면 열쇠 없�
   resetWebUsesKeyForTest();
 });
 
-test("앱 기능 메시지: 새 문서를 읽기 시작하면 열쇠 사용 여부를 다시 판단한다(열쇠가 늦은 새 문서의 기능 메시지를 버리지 않게)", () => {
+test("같은 번호(msgId)의 메시지는 한 번만 실행하고, 번호가 없으면 언제나 실행한다", () => {
   resetWebUsesKeyForTest();
-  const feature = (key?: string) =>
-    acceptWebMessage("getLocation", OWN, START, key, KEY);
-  noteKeyedWebMessage(KEY, KEY);
-  assert.equal(feature(), false);
-  resetWebUsesKey(); // onLoadStart
-  assert.equal(feature(), true);
-  assert.equal(feature("guess"), false);
+  assert.equal(firstWebMessage("m1"), true);
+  assert.equal(firstWebMessage("m1"), false);
+  assert.equal(firstWebMessage("m2"), true);
+  assert.equal(firstWebMessage(undefined), true);
+  assert.equal(firstWebMessage(undefined), true);
+  for (let i = 0; i < 250; i += 1) firstWebMessage(`x${i}`);
+  // 오래된 번호는 잊는다(메모리 한도)
+  assert.equal(firstWebMessage("m1"), true);
   resetWebUsesKeyForTest();
 });
 
-test("App 은 onLoadStart 에서 열쇠 사용 여부를 초기화한다", () => {
+test("App 은 받은 메시지를 번호로 한 번만 실행하고, 열쇠 사용 판정은 화면 안 이동에도 지우지 않는다", () => {
   const app = fs.readFileSync("App.tsx", "utf8").replace(/\r\n/g, "\n");
-  const start = app.slice(app.indexOf("onLoadStart={({ nativeEvent }) => {"));
-  const reset = start.indexOf("resetWebUsesKey();");
-  assert.ok(reset > 0 && reset < start.indexOf("onLoadProgress="));
+  assert.ok(!app.includes("resetWebUsesKey"));
+  const gate = app.indexOf("!acceptWebMessage(");
+  const once = app.indexOf(
+    "!firstWebMessage((parsed as { msgId?: unknown }).msgId)",
+  );
+  const note = app.indexOf(
+    "noteKeyedWebMessage((parsed as { msgKey?: unknown }).msgKey);",
+  );
+  assert.ok(gate > 0 && note > gate && once > note);
 });
