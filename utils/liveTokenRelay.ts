@@ -33,8 +33,10 @@ export class LiveTokenRelay {
     this.sentDevice.clear();
   }
 
-  webLoaded(): void {
-    this.loaded = true;
+  /** ownWeb=false: 결제 PG 같은 바깥 페이지 → 토큰을 넣지 않는다(회원 웹이 다시 뜨면 보냄). */
+  webLoaded(ownWeb = true): void {
+    this.loaded = ownWeb;
+    if (!ownWeb) this.ready = false;
     this.flush();
   }
 

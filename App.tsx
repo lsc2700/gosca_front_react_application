@@ -91,6 +91,7 @@ import Constants from "expo-constants";
 import { handleNfcWebMessage } from "./utils/nfcTagToken";
 import {
   isMemberWebPage,
+  isOwnWebUrl,
   ownWebOrigin,
   pickReloadBase,
   withReloadToken,
@@ -916,6 +917,7 @@ export default function App() {
                 const readyAck = (parsed as { ack?: unknown }).ack;
                 pushOpenQueueRef.current?.webReady(
                   readyAck === true || readyAck === 1,
+                  event.nativeEvent.url ?? "",
                 );
                 liveTokenRelayRef.current?.webReady();
                 return;
@@ -1087,11 +1089,11 @@ export default function App() {
               /* noop */
             }
           }}
-          onLoadStart={() => {
+          onLoadStart={({ nativeEvent }) => {
             // 안드로이드 웹뷰는 화면 안 이동(pushState)에도 onLoadStart 를 보내고 onLoadEnd 는 보내지 않아 대기열이 멈춘다.
             // 회원 웹(webReadyResend, 2026-12-19 운영)이 화면 안 이동 뒤·앱 복귀 때 GOSCA_WEB_READY 를 다시 보내 풀어 준다.
             liveTokenRelayRef.current?.webUnloaded();
-            pushOpenQueueRef.current?.webUnloaded();
+            pushOpenQueueRef.current?.webUnloaded(nativeEvent.url ?? "");
             loadFailedRef.current = false;
             if (!pageShownRef.current) setBootSplash(true);
             armLoadWatch();
@@ -1164,8 +1166,11 @@ export default function App() {
               webviewRef.current,
               devicePushTokenRef.current,
             );
-            pushOpenQueueRef.current?.webLoaded();
-            liveTokenRelayRef.current?.webLoaded();
+            // 결제 PG 같은 바깥 페이지에는 누름(쪽지 제목·본문)과 라이브 토큰을 넣지 않고 들고 있는다.
+            const loadedUrl = event.nativeEvent.url || currentUriRef.current;
+            const loadedOwnWeb = isOwnWebUrl(loadedUrl, url);
+            pushOpenQueueRef.current?.webLoaded(loadedOwnWeb, loadedUrl);
+            liveTokenRelayRef.current?.webLoaded(loadedOwnWeb);
           }}
         />
         {/* adMobReady 시점에 preload, 완료 화면 메시지로 visible만 켠다 */}

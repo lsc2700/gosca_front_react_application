@@ -16,7 +16,10 @@ import {
 function makeQueue() {
   let now = 1_000_000;
   const sent: PushData[] = [];
-  const queue = new PushOpenQueue((d) => sent.push(d), () => now);
+  const queue = new PushOpenQueue(
+    (d) => sent.push(d),
+    () => now,
+  );
   return {
     queue,
     sent,
@@ -71,7 +74,10 @@ test("같은 누름이 여러 입구로 와도 한 번만 보낸다", () => {
   queue.webLoaded();
   assert.equal(queue.push({ type: "SEAT_EXIT", messageId: "m1" }), true);
   queue.webAck(sent[0].ackKey);
-  assert.equal(queue.push({ type: "SEAT_EXIT", messageId: "m1", title: "다른 입구" }), false);
+  assert.equal(
+    queue.push({ type: "SEAT_EXIT", messageId: "m1", title: "다른 입구" }),
+    false,
+  );
   tick(9 * 60_000);
   assert.equal(queue.push({ type: "SEAT_EXIT", messageId: "m1" }), false);
   tick(2 * 60_000);
@@ -166,7 +172,11 @@ test("받음 확인은 ackKey 가 같은 누름만 지운다", () => {
 });
 
 test("웹 스크립트는 GOSCA_PUSH_OPEN 에 data 전체를 싣고, 쪽지면 옛 이벤트도 붙인다", () => {
-  const data = { type: "USER_INBOX", body: "따옴표 ' \" </script>\n줄", messageId: "x" };
+  const data = {
+    type: "USER_INBOX",
+    body: "따옴표 ' \" </script>\n줄",
+    messageId: "x",
+  };
   const legacy = "(function(){window.__legacy=1;})();true;";
   const script = buildPushOpenScript(data, legacy);
   assert.ok(script.includes("GOSCA_PUSH_OPEN"));
@@ -248,4 +258,58 @@ test("옛 웹의 준비 신호가 다음 페이지를 읽는 중에 늦게 와�
   assert.equal(sent.length, 2);
   queue.webReady(); // 로드 뒤 준비 신호 → 받음으로 봄
   assert.equal(queue.unackedCount, 0);
+});
+
+const PAGE_A = "https://apis.gosca.co.kr/storeMain/gosca/x";
+const PAGE_B = "https://apis.gosca.co.kr/storeMain/gosca/x/inbox";
+
+test("옛 웹이 로드가 끝나기 전에 준비 신호를 보내도 로드가 끝나면 옛 웹으로 보고 새로고침 때 다시 열지 않는다", () => {
+  const { queue, sent } = makeQueue();
+  queue.webUnloaded(PAGE_A);
+  queue.webReady(false, PAGE_A); // 지금 읽는 페이지가 보낸 준비 신호
+  queue.webLoaded(true, PAGE_A);
+  queue.push({ type: "A", messageId: "1" });
+  assert.equal(sent.length, 1);
+  assert.equal(queue.unackedCount, 0);
+  queue.webUnloaded(PAGE_A); // 새로고침
+  queue.webLoaded(true, PAGE_A);
+  assert.equal(sent.length, 1);
+});
+
+test("주소가 바뀐(넘겨진) 옛 웹 페이지는 로드가 끝난 주소와 준비 신호 주소가 같으면 옛 웹으로 본다", () => {
+  const { queue, sent } = makeQueue();
+  queue.webUnloaded("https://apis.gosca.co.kr/login/gosca");
+  queue.webReady(false, PAGE_A);
+  queue.push({ type: "A", messageId: "1" });
+  assert.equal(queue.unackedCount, 1);
+  queue.webLoaded(true, PAGE_A);
+  assert.equal(queue.unackedCount, 0);
+  assert.equal(sent.length, 2);
+});
+
+test("안드로이드 화면 안 이동(onLoadStart 만 옴) 뒤 옛 웹 준비 신호도 받음으로 본다", () => {
+  const { queue, sent } = makeQueue();
+  queue.webUnloaded(PAGE_A);
+  queue.webLoaded(true, PAGE_A);
+  queue.webReady(false, PAGE_A);
+  queue.webUnloaded(PAGE_B); // pushState
+  queue.webReady(false, PAGE_B);
+  queue.push({ type: "A", messageId: "1" });
+  assert.equal(sent.length, 1);
+  assert.equal(queue.unackedCount, 0);
+});
+
+test("결제 PG 같은 바깥 페이지가 떠 있으면 누름을 보내지 않고 회원 웹이 다시 뜨면 보낸다", () => {
+  const { queue, sent, tick } = makeQueue();
+  queue.webLoaded(true, PAGE_A);
+  queue.webReady(true, PAGE_A);
+  queue.webUnloaded("https://pay.example.com/auth");
+  queue.webLoaded(false, "https://pay.example.com/auth");
+  queue.push({ type: "A", messageId: "1" });
+  assert.equal(sent.length, 0);
+  tick(RESEND_WINDOW_MS * 3); // 카드 인증이 오래 걸려도 버리지 않는다
+  queue.webUnloaded(PAGE_A);
+  queue.webLoaded(true, PAGE_A);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].messageId, "1");
 });

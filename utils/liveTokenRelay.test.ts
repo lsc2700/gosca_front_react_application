@@ -74,8 +74,29 @@ test("웹 이벤트 이름과 detail 형식", () => {
   const script = buildLiveTokenScript({ kind: "DEVICE", token: "t'\"x" });
   let got: unknown = null;
   new Function("window", "CustomEvent", script)(
-    { dispatchEvent: (ev: { type: string; detail: unknown }) => { if (ev.type === "goscaLiveActivityToken") got = ev.detail; } },
-    class { type: string; detail: unknown; constructor(t: string, i: { detail: unknown }) { this.type = t; this.detail = i.detail; } },
+    {
+      dispatchEvent: (ev: { type: string; detail: unknown }) => {
+        if (ev.type === "goscaLiveActivityToken") got = ev.detail;
+      },
+    },
+    class {
+      type: string;
+      detail: unknown;
+      constructor(t: string, i: { detail: unknown }) {
+        this.type = t;
+        this.detail = i.detail;
+      }
+    },
   );
   assert.deepEqual(got, { kind: "DEVICE", token: "t'\"x" });
+});
+
+test("결제 PG 같은 바깥 페이지에는 라이브 토큰을 넣지 않는다", () => {
+  const { relay, sent } = make();
+  relay.setToken("START", "start-1");
+  relay.webLoaded(false);
+  assert.deepEqual(sent, []);
+  relay.webUnloaded();
+  relay.webLoaded(true);
+  assert.deepEqual(sent, [{ kind: "START", token: "start-1" }]);
 });

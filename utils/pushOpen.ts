@@ -98,6 +98,12 @@ type Sent = Held & { firstSentAt: number };
  * 받음 확인으로만 멈추므로, 준비 신호가 어느 페이지 것인지 몰라도 누름을 잃거나 다음 페이지로 되풀이하지 않는다.
  * 받음 확인을 지원한다고 알리지 않은 옛 웹(준비 신호에 ack 없음)은 예전처럼 준비 신호를 받음으로 보고 멈춘다.
  */
+/** 같은 페이지 주소인지(# 뒤는 보지 않음). 모르면 다르다고 본다. */
+function sameDocUrl(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  return a.split("#")[0] === b.split("#")[0];
+}
+
 export class PushOpenQueue {
   private seen = new Map<string, number>();
   private waiting: Held[] = [];
@@ -107,6 +113,10 @@ export class PushOpenQueue {
   private loadEnded = false;
   /** 이 페이지가 받음 확인 없이 준비 신호만 보낸 옛 웹인지(준비 신호 뒤 보낸 것은 받은 것으로 봄). 페이지가 바뀌면 지움. */
   private readyWithoutAck = false;
+  /** 지금 읽기 시작한 페이지 주소(onLoadStart). 안드로이드 화면 안 이동도 여기로 온다. */
+  private loadingUrl = "";
+  /** 로드가 끝나기 전에 ack 없는 준비 신호를 보낸 페이지 주소. 로드가 끝난 주소와 같으면 옛 웹으로 본다. */
+  private noAckReadyUrl = "";
   private seq = 0;
 
   private readonly send: (data: PushData) => void;
@@ -139,17 +149,29 @@ export class PushOpenQueue {
   }
 
   /** 웹뷰가 새 페이지를 읽기 시작했다(onLoadStart). 로드가 끝날 때까지 새 누름은 들고 있는다. */
-  webUnloaded(): void {
+  webUnloaded(loadingUrl = ""): void {
     this.loaded = false;
     this.loadEnded = false;
     this.readyWithoutAck = false;
+    this.loadingUrl = loadingUrl;
+    this.noAckReadyUrl = "";
   }
 
-  /** 웹뷰 로드가 끝났다(onLoadEnd). 받았다는 알림이 없는 것을 다시, 들고 있던 것을 보낸다. */
-  webLoaded(): void {
-    this.loaded = true;
+  /**
+   * 웹뷰 로드가 끝났다(onLoadEnd). 받았다는 알림이 없는 것을 다시, 들고 있던 것을 보낸다.
+   * ownWeb=false: 결제 PG 같은 바깥 페이지다 → 보내지 않고 회원 웹이 다시 뜰 때까지 들고 있는다.
+   */
+  webLoaded(ownWeb = true, loadedUrl = ""): void {
     this.loadEnded = true;
+    if (!ownWeb) {
+      this.loaded = false;
+      return;
+    }
+    this.loaded = true;
     this.resendUnacked();
+    // 옛 웹이 로드 중에 준비 신호를 보냈다(보통 그렇다) → 이 페이지는 받음 확인을 안 보낸다. 다시 보낸 것까지로 끝낸다.
+    // (같은 페이지에 같은 누름을 다시 보내도 옛 웹이 id 로 걸러 준다)
+    if (sameDocUrl(this.noAckReadyUrl, loadedUrl)) this.markOldWeb();
     this.flushWaiting();
   }
 
@@ -157,15 +179,24 @@ export class PushOpenQueue {
    * 웹이 `GOSCA_WEB_READY` 를 보냈다. 받았다는 알림이 없는 것을 다시, 들고 있던 것을 보낸다.
    * ackSupported: 준비 신호에 받음 확인 지원(ack)을 실었는지. 없으면 옛 웹이라 이번에 보낸 것으로 끝낸다.
    */
-  webReady(ackSupported = false): void {
+  webReady(ackSupported = false, senderUrl = ""): void {
     this.loaded = true;
     this.resendUnacked();
-    // 옛 웹의 준비 신호는 로드가 끝난 뒤의 것만 받음으로 본다(읽는 중 온 것은 앞 페이지 것일 수 있어 계속 들고 있음).
-    if (!ackSupported && this.loadEnded) {
-      this.unacked = [];
-      this.readyWithoutAck = true;
+    if (!ackSupported) {
+      // 옛 웹의 준비 신호를 받음으로 보는 때:
+      // - 로드가 끝난 뒤 온 것
+      // - 지금 읽는 페이지(주소가 같음)가 보낸 것: 안드로이드 화면 안 이동은 onLoadEnd 가 오지 않는다
+      // 다른 주소에서 읽는 중에 온 것은 앞 페이지의 늦은 신호일 수 있다 → 로드가 끝난 주소와 같을 때만 판정한다.
+      if (this.loadEnded || sameDocUrl(senderUrl, this.loadingUrl))
+        this.markOldWeb();
+      else this.noAckReadyUrl = senderUrl;
     }
     this.flushWaiting();
+  }
+
+  private markOldWeb(): void {
+    this.unacked = [];
+    this.readyWithoutAck = true;
   }
 
   /** 웹이 그 누름을 받았다(GOSCA_PUSH_OPEN_ACK). */
@@ -186,8 +217,11 @@ export class PushOpenQueue {
 
   private resendUnacked(): void {
     const now = this.now();
-    this.unacked = this.unacked.filter((item) => now - item.firstSentAt <= RESEND_WINDOW_MS);
-    for (const item of this.unacked) this.send({ ...item.data, ackKey: item.ackKey });
+    this.unacked = this.unacked.filter(
+      (item) => now - item.firstSentAt <= RESEND_WINDOW_MS,
+    );
+    for (const item of this.unacked)
+      this.send({ ...item.data, ackKey: item.ackKey });
   }
 
   private flushWaiting(): void {
