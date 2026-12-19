@@ -89,10 +89,26 @@ import {
 } from "./utils/recoverDeadWebView";
 import Constants from "expo-constants";
 import { handleNfcWebMessage } from "./utils/nfcTagToken";
-import { isMemberWebPage, ownWebOrigin, pickReloadBase, withReloadToken } from "./utils/reloadBase";
-import { acceptNfcLink, nfcLinkToken, type RecentNfcLink } from "./utils/nfcLink";
+import {
+  isMemberWebPage,
+  ownWebOrigin,
+  pickReloadBase,
+  withReloadToken,
+} from "./utils/reloadBase";
+import {
+  acceptNfcLink,
+  nfcLinkToken,
+  type RecentNfcLink,
+} from "./utils/nfcLink";
 import { acceptWebMessage } from "./utils/webMessageGate";
-import { ensureNfcEnabled, injectNfcToWeb, prepareNfcScan, prepareNfcWrite, releaseNfc, subscribeGoscaNfc } from "./utils/goscaNfc";
+import {
+  ensureNfcEnabled,
+  injectNfcToWeb,
+  prepareNfcScan,
+  prepareNfcWrite,
+  releaseNfc,
+  subscribeGoscaNfc,
+} from "./utils/goscaNfc";
 
 interface navType {
   url: string;
@@ -124,9 +140,8 @@ const usbLocal =
 const url =
   __DEV__ || usbLocal
     ? USB_DEBUG_WEB_URL
-    : (Constants.expoConfig?.extra as { webUrl?: string } | undefined)?.webUrl ||
-      FALLBACK_WEB_URL;
-
+    : (Constants.expoConfig?.extra as { webUrl?: string } | undefined)
+        ?.webUrl || FALLBACK_WEB_URL;
 
 const nativeAppMeta = {
   version: String(Constants.expoConfig?.version ?? "4.1.10"),
@@ -153,13 +168,16 @@ export default function App() {
     const show = Keyboard.addListener("keyboardDidShow", (e) =>
       setKeyboardHeight(e.endCoordinates?.height ?? 0),
     );
-    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardHeight(0));
+    const hide = Keyboard.addListener("keyboardDidHide", () =>
+      setKeyboardHeight(0),
+    );
     return () => {
       show.remove();
       hide.remove();
     };
   }, []);
-  const keyboardPad = Platform.OS === "android" ? keyboardBottomPadding(keyboardHeight) : 0;
+  const keyboardPad =
+    Platform.OS === "android" ? keyboardBottomPadding(keyboardHeight) : 0;
   useEffect(() => {
     return subscribeGoscaNfc((event) => {
       // scan-unsupported·scan-dismissed 도 넘긴다 → 웹이 20초 기다리지 않고 바로 안내한다.
@@ -205,7 +223,8 @@ export default function App() {
   }, []);
   // 안드로이드 이용 현황 카드: 앱이 앞에 있을 때 1분마다 게이지를 다시 그린다.
   useEffect(() => {
-    let stop = AppState.currentState === "active" ? startLiveCardTicker() : () => {};
+    let stop =
+      AppState.currentState === "active" ? startLiveCardTicker() : () => {};
     const sub = AppState.addEventListener("change", (state) => {
       stop();
       stop = state === "active" ? startLiveCardTicker() : () => {};
@@ -273,7 +292,11 @@ export default function App() {
       const path = `/nfc/${encodeURIComponent(token)}`;
       // 링크는 언제나 입실 화면(NfcEnterPage)으로 연다. 로그인이 필요하면 그 화면이 로그인 뒤 돌아오게 한다.
       // 우리 웹이 떠 있으면 그 화면에서 옮기고, 결제 PG 같은 바깥 화면이면 우리 웹을 새로 연다.
-      if (pageShownRef.current && webviewRef.current && isMemberWebPage(currentUriRef.current, url)) {
+      if (
+        pageShownRef.current &&
+        webviewRef.current &&
+        isMemberWebPage(currentUriRef.current, url)
+      ) {
         webviewRef.current.injectJavaScript(
           `(function(){try{location.assign(${JSON.stringify(path)});}catch(e){}})();true;`,
         );
@@ -400,7 +423,10 @@ export default function App() {
   }, [clearRecoveryTimer, keepOrReloadQuietly]);
 
   const recoverDeadWebView = useCallback(() => {
-    const decision = decideWebViewRecovery(webViewDeathsRef.current, Date.now());
+    const decision = decideWebViewRecovery(
+      webViewDeathsRef.current,
+      Date.now(),
+    );
     webViewDeathsRef.current = decision.deaths;
     if (decision.action === "wait") {
       clearRecoveryTimer();
@@ -801,7 +827,13 @@ export default function App() {
           </Text>
         </Pressable>
       ) : null}
-      <View style={{ flex: 1, backgroundColor: "#0E50C3", paddingBottom: keyboardPad }}>
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: "#0E50C3",
+          paddingBottom: keyboardPad,
+        }}
+      >
         <WebView
           key={webViewSession.key}
           ref={webviewRef}
@@ -846,7 +878,8 @@ export default function App() {
                 return;
               }
               // 회원 웹 전용 메시지를 결제 PG 같은 바깥 페이지가 보냈으면 무시한다.
-              if (!acceptWebMessage(parsed.type, event.nativeEvent.url, url)) return;
+              if (!acceptWebMessage(parsed.type, event.nativeEvent.url, url))
+                return;
               if (
                 handleNfcWebMessage(parsed, {
                   ensure: ensureNfcEnabled,
@@ -854,7 +887,9 @@ export default function App() {
                   scan: () => {
                     if (!prepareNfcScan()) {
                       // 이 빌드에 읽기 모듈이 없다(안드로이드 EAS 빌드 등) → 웹이 기다리지 않게 바로 알린다.
-                      injectNfcToWeb(webviewRef.current, { action: "scan-unsupported" });
+                      injectNfcToWeb(webviewRef.current, {
+                        action: "scan-unsupported",
+                      });
                       Alert.alert(
                         "NFC",
                         Platform.OS === "ios"
@@ -870,20 +905,26 @@ export default function App() {
               }
               if (parsed.type === PUSH_OPEN_ACK) {
                 // 웹이 그 누름을 받았다 → 더 다시 보내지 않는다
-                pushOpenQueueRef.current?.webAck((parsed as { key?: unknown }).key);
+                pushOpenQueueRef.current?.webAck(
+                  (parsed as { key?: unknown }).key,
+                );
                 return;
               }
               if (parsed.type === "GOSCA_WEB_READY") {
                 // 웹이 이벤트를 받을 준비가 됐다(약속 8-4). 그 전에 보낸 것을 다시 보낸다.
                 // ack: 회원 웹이 누름 받음 확인(GOSCA_PUSH_OPEN_ACK)을 보낸다는 표시(옛 웹은 없음)
                 const readyAck = (parsed as { ack?: unknown }).ack;
-                pushOpenQueueRef.current?.webReady(readyAck === true || readyAck === 1);
+                pushOpenQueueRef.current?.webReady(
+                  readyAck === true || readyAck === 1,
+                );
                 liveTokenRelayRef.current?.webReady();
                 return;
               }
               if (parsed.type === "GOSCA_LIVE_SYNC") {
                 // 웹이 이용 현황(/api/user/pass)으로 맞춘 카드 값(약속 8-4)
-                void syncLive((parsed as { live?: unknown }).live, { source: "web" });
+                void syncLive((parsed as { live?: unknown }).live, {
+                  source: "web",
+                });
                 return;
               }
               if (parsed.type === "GOSCA_HARD_RELOAD") {
@@ -942,7 +983,8 @@ export default function App() {
                     reportAd("banner", false);
                   } else {
                     setShowAdMobBanner(true);
-                    if (bannerStatusRef.current === "ok") reportAd("banner", true);
+                    if (bannerStatusRef.current === "ok")
+                      reportAd("banner", true);
                   }
                 } else {
                   bannerAskedRef.current = false;
@@ -989,7 +1031,10 @@ export default function App() {
                   width: Number(p.width) || 0,
                   height: Number(p.height) || 0,
                 });
-                if (nativeStatusRef.current === "ok" && !nativeReportedRef.current) {
+                if (
+                  nativeStatusRef.current === "ok" &&
+                  !nativeReportedRef.current
+                ) {
                   nativeReportedRef.current = true;
                   reportAd("native", true, p.slot);
                 }
@@ -1070,7 +1115,9 @@ export default function App() {
               return;
             }
             setBootSplash(false);
-            keepOrReloadQuietly(String(nativeEvent.description ?? "load error"));
+            keepOrReloadQuietly(
+              String(nativeEvent.description ?? "load error"),
+            );
           }}
           // injectedJavaScript={`
           //   document.addEventListener('DOMContentLoaded', () => {
@@ -1100,9 +1147,8 @@ export default function App() {
           }}
           onLoadEnd={(event) => {
             clearRecoveryTimer();
-            const description = (
-              event.nativeEvent as { description?: string }
-            ).description;
+            const description = (event.nativeEvent as { description?: string })
+              .description;
             if (loadFailedRef.current && description) return;
             loadFailedRef.current = false;
             pageShownRef.current = true;
@@ -1124,7 +1170,10 @@ export default function App() {
         />
         {/* adMobReady 시점에 preload, 완료 화면 메시지로 visible만 켠다 */}
         {adMobReady ? (
-          <GoscaAdMobBanner visible={showAdMobBanner} onStatus={onBannerStatus} />
+          <GoscaAdMobBanner
+            visible={showAdMobBanner}
+            onStatus={onBannerStatus}
+          />
         ) : null}
         {adMobReady ? (
           <GoscaAdMobNative ref={nativeAdRef} onStatus={onNativeStatus} />
