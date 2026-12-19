@@ -69,6 +69,7 @@ import {
   setupAppNotifications,
 } from "./utils/setupNotifications";
 import { GoscaAdMobBanner } from "./utils/GoscaAdMobBanner";
+import { ConnectionLostScreen } from "./utils/ConnectionLostScreen";
 import {
   GoscaAdMobNative,
   type NativeAdController,
@@ -462,24 +463,32 @@ export default function App() {
     [clearRecoveryTimer, placeNativeAd, url],
   );
 
+  /** 다시 띄웠으면 "remount", 아니면 "keep"(이미 그려진 화면)·"leave"(더 다시 띄우지 않음). */
   const keepOrReloadQuietly = useCallback(
-    (reason: string) => {
+    (reason: string): "remount" | "keep" | "leave" => {
       clearRecoveryTimer();
       if (pageShownRef.current) {
         console.warn("[gosca] keep page", reason);
-        return;
+        return "keep";
       }
       if (quietReloadsRef.current >= 1) {
         console.warn("[gosca] leave webview up", reason);
         // 더 다시 띄우지 않으니 가림막도 걷어 지금 웹뷰를 보이게 한다.
         setBootSplash(false);
-        return;
+        return "leave";
       }
       quietReloadsRef.current += 1;
       remountWebView(reason);
+      return "remount";
     },
     [clearRecoveryTimer, remountWebView],
   );
+
+  /** 연결 안내 화면의 「새로고침」: 조용한 재시도 횟수를 비우고 웹뷰를 다시 띄운다. */
+  const retryAfterLoadError = useCallback(() => {
+    quietReloadsRef.current = 0;
+    remountWebView("user retry");
+  }, [remountWebView]);
 
   const armLoadWatch = useCallback(() => {
     clearRecoveryTimer();
@@ -1224,13 +1233,20 @@ export default function App() {
             });
             if (cancelled) {
               console.warn("[gosca] cancelled load ignored");
+              // 취소는 오류 화면을 띄우지 않는다(preventDefault 하지 않으면 웹뷰가 오류 화면으로 바꾼다).
+              syntheticEvent.preventDefault();
               return;
             }
             setBootSplash(false);
-            keepOrReloadQuietly(
+            const action = keepOrReloadQuietly(
               String(nativeEvent.description ?? "load error"),
             );
+            // 곧 다시 띄우면 오류 화면을 잠깐도 보이지 않는다. 아니면 renderError(연결 안내)가 뜬다.
+            if (action === "remount") syntheticEvent.preventDefault();
           }}
+          renderError={() => (
+            <ConnectionLostScreen onRetry={retryAfterLoadError} />
+          )}
           // injectedJavaScript={`
           //   document.addEventListener('DOMContentLoaded', () => {
           //     window.alert = function(message) {
