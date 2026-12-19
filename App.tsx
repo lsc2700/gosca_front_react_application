@@ -507,6 +507,8 @@ export default function App() {
     void messaging()
       .getInitialNotification()
       .then((remoteMessage) => {
+        // 최근 앱 목록에서 다시 열면 예전 알림 누름이 인텐트에 남아 다시 온다 → 처리하지 않는다.
+        if (launchedFromHistory()) return;
         openFromPush(pushDataFromRemoteMessage(remoteMessage));
       })
       .catch(() => {
@@ -516,6 +518,7 @@ export default function App() {
     void notifee
       .getInitialNotification()
       .then((initial) => {
+        if (launchedFromHistory()) return;
         openFromPush(pushDataFromNotifee(initial?.notification));
       })
       .catch(() => {

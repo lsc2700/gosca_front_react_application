@@ -49,6 +49,12 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
   private var stopped = false
   private var readOk = false
   private var keepReading = false
+  /** 앞 창이 닫히는 동안 새 창을 열면 시스템이 바로 거절한다 → 닫은 뒤 이 시각까지는 열기를 미룬다. */
+  private var closingUntil = Date.distantPast
+
+  private func markClosing() {
+    closingUntil = Date().addingTimeInterval(1.0)
+  }
   private let prefixes = [
     "",
     "http://www.",
@@ -92,6 +98,8 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
   // Expo AsyncFunction 은 모듈 큐에서 부르므로 start·stop 도 메인으로 넘기고, 세션 델리게이트도 메인 큐로 받는다.
   func start(_ onEvent: @escaping (String, String?) -> Void) {
     DispatchQueue.main.async {
+      // 읽는 중인 창이 있으면(버튼 두 번 누름) 새로 열지 않고 그 창을 쓴다.
+      if self.session != nil && !self.readOk { return }
       self.stopped = false
       // 앞 세션의 닫힘 콜백이 건너뛰어졌어도(release 뒤) 새 읽기는 처음 상태에서 시작한다.
       self.readOk = false
@@ -107,7 +115,10 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
       // 그 창은 읽거나 19초가 지나거나 사용자가 닫으면 scan-dismissed 와 함께 끝난다.
       if self.session != nil && !self.readOk { return }
       self.stopped = true
-      self.session?.invalidate()
+      if let open = self.session {
+        open.invalidate()
+        self.markClosing()
+      }
       self.session = nil
     }
   }
@@ -123,13 +134,20 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
       }
       let previous = self.session
       self.session = nil
-      previous?.invalidate()
+      if let previous {
+        previous.invalidate()
+        self.markClosing()
+      }
+      let wait = max(0, self.closingUntil.timeIntervalSinceNow)
       let next = NFCNDEFReaderSession(delegate: self, queue: .main, invalidateAfterFirstRead: false)
       next.alertMessage = "아이폰 위쪽을 스티커에 대 주세요"
       self.session = next
-      next.begin()
+      DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self, weak next] in
+        guard let self, let next, self.session === next else { return }
+        next.begin()
+      }
       // 웹은 20초 기다린다. 그보다 먼저 창을 닫아(scan-dismissed) 웹 실패 안내 뒤 늦게 읽히는 일을 막는다.
-      DispatchQueue.main.asyncAfter(deadline: .now() + 19) { [weak self, weak next] in
+      DispatchQueue.main.asyncAfter(deadline: .now() + wait + 19) { [weak self, weak next] in
         guard let self, let next, self.session === next, !self.readOk else { return }
         next.invalidate()
       }
@@ -186,6 +204,7 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
   func readerSession(_ session: NFCNDEFReaderSession, didInvalidateWithError error: Error) {
     guard session === self.session else { return }
     if stopped { return }
+    markClosing()
     let delivered = readOk
     readOk = false
     keepReading = false
@@ -203,6 +222,7 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
       self.onEvent?("tag", url)
       session.alertMessage = "확인했습니다"
       session.invalidate()
+      self.markClosing()
     }
   }
 

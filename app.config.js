@@ -21,6 +21,7 @@ if (
 
 const withIosNfc = require("./plugins/withIosNfc");
 const withLiveActivity = require("./plugins/withLiveActivity");
+const withLaunchRestoreFlag = require("./plugins/withLaunchRestoreFlag");
 
 /**
  * 아이폰 라이브 액티비티 위젯 확장(targets/live-activity). 세 변형 모두 같은 설정을 쓴다.
@@ -52,4 +53,5 @@ if (config.expo && config.expo.ios) {
   };
 }
 if (config.expo && liveActivityOn) config.expo = withLiveActivity(config.expo);
+if (config.expo) config.expo = withLaunchRestoreFlag(config.expo);
 module.exports = config;
