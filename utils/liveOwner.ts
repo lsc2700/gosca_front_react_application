@@ -3,7 +3,7 @@
  * - 로그아웃(웹 GOSCA_LIVE_CLEAR): 카드를 닫고, 다시 로그인(GOSCA_LIVE_OWNER)할 때까지 푸시·웹으로 온 카드 값을 버린다
  *   (로그아웃 직후 늦게 끝난 웹 조회가 앞 사용자 카드를 되살리지 않게. 웹은 로그인 확인 응답마다 주인을 알린다)
  *   (서버는 로그아웃 뒤에도 이 기기로 앞 사용자의 상태 변경 푸시를 보낼 수 있다).
- * - 로그인(웹 GOSCA_LIVE_OWNER {uid}, 로그인 확인 응답마다 옴): 앞 주인과 다르거나 로그아웃 상태였으면 카드를 닫는다
+ * - 로그인(웹 GOSCA_LIVE_OWNER {uid}, 로그인 확인 응답마다 옴. uid 는 "siteType:uid" 처럼 사람을 가리는 문자열): 앞 주인과 다르거나 로그아웃 상태였으면 카드를 닫는다
  *   (같은 사람이 로그인 상태를 이어 가면 그대로).
  */
 export type LiveOwnerState = { uid: string; blocked: boolean };

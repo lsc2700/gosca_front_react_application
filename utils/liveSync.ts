@@ -178,7 +178,9 @@ export async function syncLive(
 }
 
 async function closeAllLiveNow(): Promise<void> {
-  await AsyncStorage.removeItem(STORE_KEY);
+  // 저장값은 지우지 않고 END 로 남긴다: 늦게 온 옛 푸시(퇴실 전 입실 등)가 순서 검사 없이 카드를 되살리지 않게
+  const prev = await loadStored();
+  if (prev && prev.state !== "END") await saveStored({ ...prev, state: "END" });
   if (Platform.OS === "android") {
     await notifee.cancelTriggerNotification(LIVE_CARD_ID);
     await notifee.cancelNotification(LIVE_CARD_ID);
