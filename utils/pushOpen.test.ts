@@ -130,6 +130,23 @@ test("준비 신호 없이 페이지가 바뀌면 보낸 것을 새 페이지에
   assert.equal(queue.waitingCount, 0);
 });
 
+test("준비 신호를 안 보내는 화면에서 이동을 거듭해도 처음 보낸 지 60초 뒤에는 더 보내지 않는다", () => {
+  const { queue, sent, tick } = makeQueue();
+  queue.webLoaded();
+  queue.push({ type: "A", messageId: "1" });
+  for (let i = 0; i < 3; i += 1) {
+    tick(25_000);
+    queue.webUnloaded();
+    queue.webLoaded();
+  }
+  // 0초 처음, 25초·50초 다시 보냄. 75초에는 처음 보낸 지 60초가 지나 그만 보낸다.
+  assert.equal(sent.length, 3);
+  tick(25_000);
+  queue.webUnloaded();
+  queue.webLoaded();
+  assert.equal(sent.length, 3);
+});
+
 test("새 페이지를 읽기 시작하면 다시 들고 있는다", () => {
   const { queue, sent } = makeQueue();
   queue.webLoaded();

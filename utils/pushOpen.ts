@@ -84,11 +84,14 @@ export const CONTENT_DEDUPE_MS = 3_000;
 export const RESEND_WINDOW_MS = 60_000;
 const MAX_HELD = 10;
 
+/** sentAt: 처음 웹에 보낸 시각. 다시 보내도 바꾸지 않아 60초 창이 늘어나지 않는다. */
 type Sent = { data: PushData; sentAt: number };
+/** firstSentAt: 이미 한 번 보냈다가 페이지가 바뀌어 다시 들고 있는 것이면 처음 보낸 시각. */
+type Held = { data: PushData; firstSentAt?: number };
 
 export class PushOpenQueue {
   private seen = new Map<string, number>();
-  private waiting: PushData[] = [];
+  private waiting: Held[] = [];
   private unacked: Sent[] = [];
   private loaded = false;
   private acked = false;
@@ -114,7 +117,7 @@ export class PushOpenQueue {
     if (this.loaded) {
       this.deliver(data, now);
     } else {
-      this.waiting.push(data);
+      this.waiting.push({ data });
       if (this.waiting.length > MAX_HELD) this.waiting.shift();
     }
     return true;
@@ -131,7 +134,7 @@ export class PushOpenQueue {
       ? []
       : this.unacked
           .filter((item) => now - item.sentAt <= RESEND_WINDOW_MS)
-          .map((item) => item.data);
+          .map((item): Held => ({ data: item.data, firstSentAt: item.sentAt }));
     this.loaded = false;
     this.acked = false;
     this.unacked = [];
@@ -168,13 +171,17 @@ export class PushOpenQueue {
     const items = this.waiting;
     this.waiting = [];
     const now = this.now();
-    for (const data of items) this.deliver(data, now);
+    for (const item of items) {
+      // 처음 보낸 지 60초가 지난 것은 더 다시 보내지 않는다(READY 를 안 보내는 화면에서 이동마다 끌려가지 않게).
+      if (item.firstSentAt !== undefined && now - item.firstSentAt > RESEND_WINDOW_MS) continue;
+      this.deliver(item.data, item.firstSentAt ?? now);
+    }
   }
 
-  private deliver(data: PushData, now: number): void {
+  private deliver(data: PushData, sentAt: number): void {
     this.send(data);
     if (!this.acked) {
-      this.unacked.push({ data, sentAt: now });
+      this.unacked.push({ data, sentAt });
       if (this.unacked.length > MAX_HELD) this.unacked.shift();
     }
   }

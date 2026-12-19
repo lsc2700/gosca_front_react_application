@@ -239,6 +239,9 @@ export default function App() {
     uri: url,
   }));
   const [bootSplash, setBootSplash] = useState(true);
+  /** 지금 웹뷰 세션(렌더마다 맞춤). 링크로 새로 띄울지 정할 때 본다. */
+  const webViewSessionRef = useRef(webViewSession);
+  webViewSessionRef.current = webViewSession;
   const reloadFreshWeb = useCallback(() => {
     // 결제(PG·카드사) 같은 바깥 화면은 다시 열면 결제가 깨진다 → 우리 웹 주소만 그대로, 아니면 시작 주소로.
     const next = withReloadToken(pickReloadBase(currentUriRef.current, url));
@@ -248,6 +251,14 @@ export default function App() {
     setWebViewSession((prev) => ({ key: prev.key + 1, uri: next }));
   }, []);
   useEffect(() => {
+    /** 링크로 웹뷰를 새로 띄운다. 새 페이지이므로 로드 감시·가림막을 처음부터 다시 켠다(같은 주소면 그대로). */
+    const remountTo = (next: string) => {
+      currentUriRef.current = next;
+      if (webViewSessionRef.current.uri === next) return;
+      pageShownRef.current = false;
+      setBootSplash(true);
+      setWebViewSession((prev) => ({ key: prev.key + 1, uri: next }));
+    };
     const openNfcLink = (incoming: string | null) => {
       if (!incoming) return;
       const matched = incoming.match(/\/nfc\/([^/?#]+)/);
@@ -264,10 +275,7 @@ export default function App() {
         injectNfcToWeb(webviewRef.current, { action: "tag", url: next });
         return;
       }
-      currentUriRef.current = next;
-      setWebViewSession((prev) =>
-        prev.uri === next ? prev : { key: prev.key + 1, uri: next },
-      );
+      remountTo(next);
     };
     /** 라이브 액티비티를 누르면 `<scheme>://live?pstore=` → 웹 이용 현황(약속 8-3) */
     const openLiveLink = (incoming: string | null): boolean => {
@@ -282,11 +290,7 @@ export default function App() {
         );
         return true;
       }
-      const next = `${ownWebOrigin(currentUriRef.current, url)}${path}`;
-      currentUriRef.current = next;
-      setWebViewSession((prev) =>
-        prev.uri === next ? prev : { key: prev.key + 1, uri: next },
-      );
+      remountTo(`${ownWebOrigin(currentUriRef.current, url)}${path}`);
       return true;
     };
     const openLink = (incoming: string | null) => {
