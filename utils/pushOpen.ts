@@ -113,6 +113,8 @@ export class PushOpenQueue {
   private loadEnded = false;
   /** 이 페이지가 받음 확인 없이 준비 신호만 보낸 옛 웹인지(준비 신호 뒤 보낸 것은 받은 것으로 봄). 페이지가 바뀌면 지움. */
   private readyWithoutAck = false;
+  /** 지금 페이지(읽는 중 포함)가 회원 웹인지. 아니면(결제 PG 등) 준비 신호가 와도 보내지 않는다. */
+  private pageOwn = true;
   /** 지금 읽기 시작한 페이지 주소(onLoadStart). 안드로이드 화면 안 이동도 여기로 온다. */
   private loadingUrl = "";
   /** 로드가 끝나기 전에 ack 없는 준비 신호를 보낸 페이지 주소. 로드가 끝난 주소와 같으면 옛 웹으로 본다. */
@@ -149,7 +151,8 @@ export class PushOpenQueue {
   }
 
   /** 웹뷰가 새 페이지를 읽기 시작했다(onLoadStart). 로드가 끝날 때까지 새 누름은 들고 있는다. */
-  webUnloaded(loadingUrl = ""): void {
+  webUnloaded(loadingUrl = "", loadingOwnWeb = true): void {
+    this.pageOwn = loadingOwnWeb;
     this.loaded = false;
     this.loadEnded = false;
     this.readyWithoutAck = false;
@@ -163,6 +166,7 @@ export class PushOpenQueue {
    */
   webLoaded(ownWeb = true, loadedUrl = ""): void {
     this.loadEnded = true;
+    this.pageOwn = ownWeb;
     if (!ownWeb) {
       this.loaded = false;
       return;
@@ -178,8 +182,11 @@ export class PushOpenQueue {
   /**
    * 웹이 `GOSCA_WEB_READY` 를 보냈다. 받았다는 알림이 없는 것을 다시, 들고 있던 것을 보낸다.
    * ackSupported: 준비 신호에 받음 확인 지원(ack)을 실었는지. 없으면 옛 웹이라 이번에 보낸 것으로 끝낸다.
+   * senderUrl: 보낸 문서 주소. 아이폰만 믿을 수 있다(안드로이드는 그 순간의 웹뷰 주소가 실림) → 안드로이드는 "" 로 넘긴다.
    */
   webReady(ackSupported = false, senderUrl = ""): void {
+    // 바깥 페이지를 읽는 중에 앞 회원 웹 페이지의 준비 신호가 늦게 왔다 → 바깥 페이지에 보내지 않는다.
+    if (!this.pageOwn) return;
     this.loaded = true;
     this.resendUnacked();
     if (!ackSupported) {

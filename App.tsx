@@ -101,7 +101,11 @@ import {
   nfcLinkToken,
   type RecentNfcLink,
 } from "./utils/nfcLink";
-import { acceptWebMessage } from "./utils/webMessageGate";
+import {
+  acceptWebMessage,
+  APP_MSG_KEY,
+  appMsgKeyScript,
+} from "./utils/webMessageGate";
 import {
   ensureNfcEnabled,
   injectNfcToWeb,
@@ -252,6 +256,20 @@ export default function App() {
     canGoBack: false,
   });
   const currentUriRef = useRef(url);
+  /** 이 주소가 회원 웹인지. 주소를 모르면 지금 주소로 본다. */
+  const isOwnPage = useCallback(
+    (href?: string | null) =>
+      isOwnWebUrl(href || currentUriRef.current || url, url),
+    [],
+  );
+  /** FCM 토큰은 회원 웹이 떠 있을 때만 넣는다(결제 PG 등 바깥 페이지 제외). 회원 웹이 다시 뜨면 onLoadEnd 가 넣는다. */
+  const injectFcmToOwnWeb = useCallback(
+    (token: string | null) => {
+      if (!isOwnPage(currentUriRef.current)) return;
+      injectNativeFcmIntoWebView(webviewRef.current, token);
+    },
+    [isOwnPage],
+  );
   const webViewDeathsRef = useRef<number[]>([]);
   const recoveringRef = useRef(false);
   const loadFailedRef = useRef(false);
@@ -504,7 +522,7 @@ export default function App() {
         const token = await fetchDevicePushToken();
         if (token) {
           setDevicePushToken(token);
-          injectNativeFcmIntoWebView(webviewRef.current, token);
+          injectFcmToOwnWeb(token);
         }
       } catch {
         /* noop */
@@ -515,7 +533,7 @@ export default function App() {
     tokenRefreshUnsub = messaging().onTokenRefresh((next) => {
       if (typeof next === "string" && next.length > 0) {
         setDevicePushToken(next);
-        injectNativeFcmIntoWebView(webviewRef.current, next);
+        injectFcmToOwnWeb(next);
       }
     });
 
@@ -849,6 +867,7 @@ export default function App() {
           injectedJavaScriptBeforeContentLoaded={`
             (function() {
               try { window.__GOSCA_NATIVE_APP__ = ${JSON.stringify(nativeAppMeta)}; } catch (e) {}
+              ${appMsgKeyScript(APP_MSG_KEY)}
               var _open = window.open;
               window.open = function(u){
                 try {
@@ -879,7 +898,14 @@ export default function App() {
                 return;
               }
               // 회원 웹 전용 메시지를 결제 PG 같은 바깥 페이지가 보냈으면 무시한다.
-              if (!acceptWebMessage(parsed.type, event.nativeEvent.url, url))
+              if (
+                !acceptWebMessage(
+                  parsed.type,
+                  event.nativeEvent.url,
+                  url,
+                  (parsed as { msgKey?: unknown }).msgKey,
+                )
+              )
                 return;
               if (
                 handleNfcWebMessage(parsed, {
@@ -917,7 +943,8 @@ export default function App() {
                 const readyAck = (parsed as { ack?: unknown }).ack;
                 pushOpenQueueRef.current?.webReady(
                   readyAck === true || readyAck === 1,
-                  event.nativeEvent.url ?? "",
+                  // 안드로이드 nativeEvent.url 은 보낸 문서가 아니라 그 순간의 웹뷰 주소라 판정에 쓰지 않는다
+                  Platform.OS === "ios" ? (event.nativeEvent.url ?? "") : "",
                 );
                 liveTokenRelayRef.current?.webReady();
                 return;
@@ -1043,10 +1070,7 @@ export default function App() {
                 return;
               }
               if (parsed.type === "GOSCA_REQUEST_NATIVE_FCM") {
-                injectNativeFcmIntoWebView(
-                  webviewRef.current,
-                  devicePushTokenRef.current,
-                );
+                injectFcmToOwnWeb(devicePushTokenRef.current);
                 return;
               }
               if (parsed.type === "GOSCA_REQUEST_NOTIFICATION_PERMISSION") {
@@ -1061,7 +1085,7 @@ export default function App() {
                     const t = await fetchDevicePushToken();
                     if (t) {
                       setDevicePushToken(t);
-                      injectNativeFcmIntoWebView(webviewRef.current, t);
+                      injectFcmToOwnWeb(t);
                     }
                   } catch {
                     /* noop */
@@ -1090,10 +1114,14 @@ export default function App() {
             }
           }}
           onLoadStart={({ nativeEvent }) => {
+            const loadingOwnWeb = isOwnPage(nativeEvent.url);
             // 안드로이드 웹뷰는 화면 안 이동(pushState)에도 onLoadStart 를 보내고 onLoadEnd 는 보내지 않아 대기열이 멈춘다.
             // 회원 웹(webReadyResend, 2026-12-19 운영)이 화면 안 이동 뒤·앱 복귀 때 GOSCA_WEB_READY 를 다시 보내 풀어 준다.
-            liveTokenRelayRef.current?.webUnloaded();
-            pushOpenQueueRef.current?.webUnloaded(nativeEvent.url ?? "");
+            liveTokenRelayRef.current?.webUnloaded(loadingOwnWeb);
+            pushOpenQueueRef.current?.webUnloaded(
+              nativeEvent.url ?? "",
+              loadingOwnWeb,
+            );
             loadFailedRef.current = false;
             if (!pageShownRef.current) setBootSplash(true);
             armLoadWatch();
@@ -1161,14 +1189,16 @@ export default function App() {
             }
             setBootSplash(false);
             flushWebViewCookies();
-            injectNativeAppMetaIntoWebView(webviewRef.current, nativeAppMeta);
-            injectNativeFcmIntoWebView(
-              webviewRef.current,
-              devicePushTokenRef.current,
-            );
-            // 결제 PG 같은 바깥 페이지에는 누름(쪽지 제목·본문)과 라이브 토큰을 넣지 않고 들고 있는다.
+            // 결제 PG 같은 바깥 페이지에는 앱 정보·FCM 토큰·누름(쪽지 제목·본문)·라이브 토큰을 넣지 않고 들고 있는다.
             const loadedUrl = event.nativeEvent.url || currentUriRef.current;
-            const loadedOwnWeb = isOwnWebUrl(loadedUrl, url);
+            const loadedOwnWeb = isOwnPage(loadedUrl);
+            if (loadedOwnWeb) {
+              injectNativeAppMetaIntoWebView(webviewRef.current, nativeAppMeta);
+              injectNativeFcmIntoWebView(
+                webviewRef.current,
+                devicePushTokenRef.current,
+              );
+            }
             pushOpenQueueRef.current?.webLoaded(loadedOwnWeb, loadedUrl);
             liveTokenRelayRef.current?.webLoaded(loadedOwnWeb);
           }}

@@ -16,6 +16,8 @@ export class LiveTokenRelay {
   private sentDevice = new Set<string>();
   private loaded = false;
   private ready = false;
+  /** 지금 페이지(읽는 중 포함)가 회원 웹인지 */
+  private pageOwn = true;
 
   constructor(send: (detail: LiveTokenDetail) => void) {
     this.send = send;
@@ -27,7 +29,8 @@ export class LiveTokenRelay {
     this.flush();
   }
 
-  webUnloaded(): void {
+  webUnloaded(loadingOwnWeb = true): void {
+    this.pageOwn = loadingOwnWeb;
     this.loaded = false;
     this.ready = false;
     this.sentDevice.clear();
@@ -35,12 +38,14 @@ export class LiveTokenRelay {
 
   /** ownWeb=false: 결제 PG 같은 바깥 페이지 → 토큰을 넣지 않는다(회원 웹이 다시 뜨면 보냄). */
   webLoaded(ownWeb = true): void {
+    this.pageOwn = ownWeb;
     this.loaded = ownWeb;
     if (!ownWeb) this.ready = false;
     this.flush();
   }
 
   webReady(): void {
+    if (!this.pageOwn) return; // 바깥 페이지를 읽는 중에 온 늦은 준비 신호
     this.loaded = true;
     this.ready = true;
     this.flush();

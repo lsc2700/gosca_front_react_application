@@ -313,3 +313,18 @@ test("결제 PG 같은 바깥 페이지가 떠 있으면 누름을 보내지 않
   assert.equal(sent.length, 1);
   assert.equal(sent[0].messageId, "1");
 });
+
+test("결제 PG 를 읽는 중에 앞 회원 웹 페이지의 준비 신호가 늦게 와도 PG 에 누름을 넣지 않는다", () => {
+  const { queue, sent } = makeQueue();
+  queue.webLoaded(true, PAGE_A);
+  queue.webReady(true, PAGE_A);
+  queue.webUnloaded("https://pay.example.com/auth", false);
+  queue.push({ type: "A", messageId: "1" });
+  queue.webReady(true, PAGE_A); // 늦은 준비 신호
+  assert.equal(sent.length, 0);
+  queue.webLoaded(false, "https://pay.example.com/auth");
+  assert.equal(sent.length, 0);
+  queue.webUnloaded(PAGE_A, true);
+  queue.webLoaded(true, PAGE_A);
+  assert.equal(sent.length, 1);
+});

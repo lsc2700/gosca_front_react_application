@@ -100,3 +100,12 @@ test("결제 PG 같은 바깥 페이지에는 라이브 토큰을 넣지 않는�
   relay.webLoaded(true);
   assert.deepEqual(sent, [{ kind: "START", token: "start-1" }]);
 });
+
+test("결제 PG 를 읽는 중 늦게 온 준비 신호로 토큰을 넣지 않는다", () => {
+  const { relay, sent } = make();
+  relay.setToken("DEVICE", "fcm-1");
+  relay.setToken("START", "start-1");
+  relay.webUnloaded(false);
+  relay.webReady();
+  assert.deepEqual(sent, []);
+});

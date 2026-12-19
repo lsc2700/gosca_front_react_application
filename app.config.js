@@ -16,6 +16,8 @@ if (
   config.expo.android
 ) {
   config.expo.android.package = "com.user.gosca";
+  // 스토어 빌드(eas.json production-play)는 appVersionSource=remote·autoIncrement 라 EAS 가 versionCode 를 올린다.
+  // 이 값은 로컬 빌드·처음 값으로만 쓰인다(4.1.8 제출 때 62).
   config.expo.android.versionCode = 62;
 }
 
