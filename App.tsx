@@ -877,7 +877,9 @@ export default function App() {
               }
               if (parsed.type === "GOSCA_WEB_READY") {
                 // 웹이 이벤트를 받을 준비가 됐다(약속 8-4). 그 전에 보낸 것을 다시 보낸다.
-                pushOpenQueueRef.current?.webReady();
+                // ack: 회원 웹이 누름 받음 확인(GOSCA_PUSH_OPEN_ACK)을 보낸다는 표시(옛 웹은 없음)
+                const readyAck = (parsed as { ack?: unknown }).ack;
+                pushOpenQueueRef.current?.webReady(readyAck === true || readyAck === 1);
                 liveTokenRelayRef.current?.webReady();
                 return;
               }

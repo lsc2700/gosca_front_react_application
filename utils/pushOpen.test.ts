@@ -96,12 +96,12 @@ test("웹이 받았다고 알릴 때까지 로드 끝·준비 신호마다 다�
   queue.webLoaded();
   queue.push({ type: "A", messageId: "1" });
   assert.equal(sent.length, 1);
-  queue.webReady();
+  queue.webReady(true);
   assert.equal(sent.length, 2);
   assert.equal(sent[1].ackKey, sent[0].ackKey); // 같은 누름은 같은 ackKey(웹이 거름)
   queue.webAck(sent[0].ackKey);
   assert.equal(queue.unackedCount, 0);
-  queue.webReady();
+  queue.webReady(true);
   queue.webUnloaded();
   queue.webLoaded();
   assert.equal(sent.length, 2); // 받은 누름은 다음 페이지로 되풀이하지 않는다
@@ -130,11 +130,11 @@ test("새 페이지를 읽는 중 앞 페이지가 늦게 보낸 READY 로 넘�
   queue.webUnloaded(); // B 읽기 시작
   queue.push({ type: "A", messageId: "1" });
   assert.equal(sent.length, 0);
-  queue.webReady(); // 앞 페이지의 늦은 READY → B 에 들어가 사라짐
+  queue.webReady(true); // 앞 페이지의 늦은 READY → B 에 들어가 사라짐
   assert.equal(sent.length, 1);
   queue.webLoaded(); // B 로드 끝(아직 리스너 없음)
   assert.equal(sent.length, 2);
-  queue.webReady(); // B 의 READY
+  queue.webReady(true); // B 의 READY
   assert.equal(sent.length, 3);
   queue.webAck(sent[2].ackKey);
   queue.webUnloaded();
@@ -148,7 +148,7 @@ test("onLoadEnd 가 안 오는 화면 안 이동(안드로이드)에서도 READY
   queue.webUnloaded(); // pushState → onLoadStart 만
   queue.push({ type: "A", messageId: "1" });
   assert.equal(sent.length, 0);
-  queue.webReady();
+  queue.webReady(true);
   assert.equal(sent.length, 1);
 });
 
@@ -161,7 +161,7 @@ test("받음 확인은 ackKey 가 같은 누름만 지운다", () => {
   queue.webAck(undefined);
   queue.webAck("");
   assert.equal(queue.unackedCount, 1);
-  queue.webReady();
+  queue.webReady(true);
   assert.deepEqual(plain(sent[2]), { type: "B", messageId: "2" });
 });
 
@@ -217,4 +217,20 @@ test("아이폰 expo-notifications 누름은 원격 푸시 trigger 만 받는다
   assert.equal(isRemotePushTrigger(null), false);
   assert.equal(isRemotePushTrigger({ type: "timeInterval" }), false);
   assert.equal(isRemotePushTrigger({}), false);
+});
+
+test("받음 확인을 안 보내는 옛 웹은 준비 신호를 받음으로 보고 다음 페이지로 되풀이하지 않는다", () => {
+  const { queue, sent } = makeQueue();
+  queue.push({ type: "A", messageId: "1" });
+  queue.webLoaded();
+  assert.equal(sent.length, 1);
+  queue.webReady(); // ack 없는 준비 신호: 한 번 더 보내고 끝
+  assert.equal(sent.length, 2);
+  assert.equal(queue.unackedCount, 0);
+  queue.push({ type: "B", messageId: "2" }); // 준비된 옛 웹 페이지에 보낸 것도 받은 것으로 봄
+  assert.equal(sent.length, 3);
+  queue.webUnloaded();
+  queue.webLoaded();
+  queue.webReady();
+  assert.equal(sent.length, 3);
 });

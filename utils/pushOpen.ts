@@ -96,12 +96,15 @@ type Sent = Held & { firstSentAt: number };
  * - 받았다는 알림이 없으면(읽는 중 페이지에서 사라짐, 앞 페이지가 늦게 보낸 준비 신호 등) 로드 끝·준비 신호마다
  *   처음 보낸 지 60초 안에서 다시 보낸다. 같은 페이지의 중복은 웹이 messageId·ackKey 로 거른다.
  * 받음 확인으로만 멈추므로, 준비 신호가 어느 페이지 것인지 몰라도 누름을 잃거나 다음 페이지로 되풀이하지 않는다.
+ * 받음 확인을 지원한다고 알리지 않은 옛 웹(준비 신호에 ack 없음)은 예전처럼 준비 신호를 받음으로 보고 멈춘다.
  */
 export class PushOpenQueue {
   private seen = new Map<string, number>();
   private waiting: Held[] = [];
   private unacked: Sent[] = [];
   private loaded = false;
+  /** 이 페이지가 받음 확인 없이 준비 신호만 보낸 옛 웹인지(준비 신호 뒤 보낸 것은 받은 것으로 봄). 페이지가 바뀌면 지움. */
+  private readyWithoutAck = false;
   private seq = 0;
 
   private readonly send: (data: PushData) => void;
@@ -136,6 +139,7 @@ export class PushOpenQueue {
   /** 웹뷰가 새 페이지를 읽기 시작했다(onLoadStart). 로드가 끝날 때까지 새 누름은 들고 있는다. */
   webUnloaded(): void {
     this.loaded = false;
+    this.readyWithoutAck = false;
   }
 
   /** 웹뷰 로드가 끝났다(onLoadEnd). 받았다는 알림이 없는 것을 다시, 들고 있던 것을 보낸다. */
@@ -145,10 +149,17 @@ export class PushOpenQueue {
     this.flushWaiting();
   }
 
-  /** 웹이 `GOSCA_WEB_READY` 를 보냈다. 받았다는 알림이 없는 것을 다시, 들고 있던 것을 보낸다. */
-  webReady(): void {
+  /**
+   * 웹이 `GOSCA_WEB_READY` 를 보냈다. 받았다는 알림이 없는 것을 다시, 들고 있던 것을 보낸다.
+   * ackSupported: 준비 신호에 받음 확인 지원(ack)을 실었는지. 없으면 옛 웹이라 이번에 보낸 것으로 끝낸다.
+   */
+  webReady(ackSupported = false): void {
     this.loaded = true;
     this.resendUnacked();
+    if (!ackSupported) {
+      this.unacked = [];
+      this.readyWithoutAck = true;
+    }
     this.flushWaiting();
   }
 
@@ -183,6 +194,7 @@ export class PushOpenQueue {
 
   private deliver(item: Held, now: number): void {
     this.send({ ...item.data, ackKey: item.ackKey });
+    if (this.readyWithoutAck) return; // 옛 웹: 준비된 페이지에 보낸 것은 받은 것으로 본다
     this.unacked.push({ ...item, firstSentAt: now });
     if (this.unacked.length > MAX_HELD) this.unacked.shift();
   }
