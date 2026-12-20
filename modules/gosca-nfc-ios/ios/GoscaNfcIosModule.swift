@@ -56,6 +56,12 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
   private var keepReading = false
   /** 앞 창이 닫히는 동안 새 창을 열면 시스템이 바로 거절한다 → 닫은 뒤 이 시각까지는 열기를 미룬다. */
   private var closingUntil = Date.distantPast
+  /** 버튼을 누른 때부터 19초. 시스템이 바빠 다시 열어도 웹(20초 기다림)보다 먼저 닫는다. */
+  private var scanDeadline = Date.distantPast
+  /** 이번 버튼에서 「시스템이 바쁨」으로 거절돼 한 번 다시 열었는지 */
+  private var busyRetried = false
+  /** 지금 세션의 읽기 창이 실제로 떴는지(readerSessionDidBecomeActive). 뜬 뒤 닫힌 것은 실패 안내를 띄우지 않는다. */
+  private var sessionActive = false
 
   private func markClosing() {
     closingUntil = Date().addingTimeInterval(1.0)
@@ -109,6 +115,8 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
       // 앞 세션의 닫힘 콜백이 건너뛰어졌어도(release 뒤) 새 읽기는 처음 상태에서 시작한다.
       self.readOk = false
       self.keepReading = false
+      self.busyRetried = false
+      self.scanDeadline = Date().addingTimeInterval(19)
       self.onEvent = onEvent
       self.beginSession()
     }
@@ -145,15 +153,17 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
       }
       let wait = max(0, self.closingUntil.timeIntervalSinceNow)
       let next = NFCNDEFReaderSession(delegate: self, queue: .main, invalidateAfterFirstRead: false)
+      self.sessionActive = false
       next.alertMessage = "아이폰 위쪽을 스티커에 대 주세요"
       self.session = next
       DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self, weak next] in
         guard let self, let next, self.session === next else { return }
         next.begin()
       }
-      // 웹은 버튼을 누른 때부터 20초 기다린다. 열기를 미뤘어도 지금부터 19초에 닫아(scan-dismissed)
+      // 웹은 버튼을 누른 때부터 20초 기다린다. 열기를 미뤘거나 다시 열었어도 버튼을 누른 때부터 19초에 닫아(scan-dismissed)
       // 웹 실패 안내 뒤 늦게 읽히는 일을 막는다.
-      DispatchQueue.main.asyncAfter(deadline: .now() + 19) { [weak self, weak next] in
+      let closeIn = max(1, self.scanDeadline.timeIntervalSinceNow)
+      DispatchQueue.main.asyncAfter(deadline: .now() + closeIn) { [weak self, weak next] in
         guard let self, let next, self.session === next, !self.readOk else { return }
         next.invalidate()
       }
@@ -174,6 +184,10 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
     alert.addAction(UIAlertAction(title: "확인", style: .default))
     let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
     scene?.windows.first { $0.isKeyWindow }?.rootViewController?.present(alert, animated: true)
+  }
+
+  func readerSessionDidBecomeActive(_ session: NFCNDEFReaderSession) {
+    if session === self.session { sessionActive = true }
   }
 
   func readerSession(_ session: NFCNDEFReaderSession, didDetectNDEFs messages: [NFCNDEFMessage]) {
@@ -215,10 +229,42 @@ private final class GoscaNfcReader: NSObject, NFCNDEFReaderSessionDelegate {
     readOk = false
     keepReading = false
     self.session = nil
-    _ = error
-    // 읽지 못하고 닫혔으면(취소·시간 초과·오류) 웹이 20초 기다리지 않게 바로 알린다.
-    if !delivered {
+    let opened = sessionActive
+    sessionActive = false
+    if delivered { return }
+    // 읽지 못하고 닫혔다 → 웹이 20초 기다리지 않게 바로 알린다. 웹은 scan-dismissed 를 「사용자가 닫음」으로 보고 조용히 끝낸다.
+    // 창이 떴다가 닫힌 것(사용자가 닫음·시간 초과·전화나 앱 전환으로 끊김)은 그대로 scan-dismissed.
+    if opened {
       onEvent?("scan-dismissed", nil)
+      return
+    }
+    // 창이 뜨지도 못했다.
+    switch (error as? NFCReaderError)?.code {
+    case .readerSessionInvalidationErrorUserCanceled?,
+         .readerSessionInvalidationErrorSessionTimeout?,
+         .readerSessionInvalidationErrorFirstNDEFTagRead?:
+      // 뜨기 전에 앱이 닫음(19초, release)
+      onEvent?("scan-dismissed", nil)
+    case .readerSessionInvalidationErrorSystemIsBusy?:
+      // 앞 창이 아직 닫히는 중이라 거절됨 → 조금 더 기다렸다 한 번 다시 연다. 다시 열고도 읽을 시간이 남을 때만
+      // (19초 마감 직전이면 열기 전에 닫혀 세션이 남을 수 있음). 아니면 조용히 끝낸다(곧 웹 기다림도 끝남).
+      if !busyRetried && scanDeadline.timeIntervalSinceNow > 4 {
+        busyRetried = true
+        closingUntil = Date().addingTimeInterval(1.5)
+        beginSession()
+      } else {
+        onEvent?("scan-dismissed", nil)
+      }
+    default:
+      // 앱이 앞에 있지 않으면(뜨기 전에 홈으로 나가거나 전화를 받아 끊김 — SessionTerminatedUnexpectedly 등) 안내 없이 끝낸다.
+      // 앞에 있는데 끊겼으면(프로필에 NFC 기능 없음·시스템 오류) 아래 안내를 띄운다.
+      if UIApplication.shared.applicationState != .active {
+        onEvent?("scan-dismissed", nil)
+        return
+      }
+      // 권한 없음(프로필에 NFC 기능 없음)·기능 없음 → 안내하고 웹이 조용히 끝내게 알린다.
+      onEvent?("scan-unsupported", nil)
+      presentUnavailable()
     }
   }
 

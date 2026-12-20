@@ -50,6 +50,25 @@ if (webUrl && config.expo && config.expo.extra) {
 if (config.expo && variant === "gosca") config.expo = withIosNfc(config.expo);
 // 안드로이드: 스티커 주소(/nfc)를 이 앱이 받게 한다. 읽기 모듈(modules/gosca-nfc-android)은 세 앱 모두 연결되지만 웹이 켜지 않으면 쓰지 않는다.
 if (config.expo && variant === "gosca") config.expo = withAndroidNfc(config.expo, webUrl);
+/**
+ * 아이폰에서 앱을 열지 않은 채 스티커를 대면 시스템 알림 → 이 앱으로 열리게(유니버설 링크, 없으면 사파리가 연다).
+ * 서버(apis.gosca.co.kr/.well-known/apple-app-site-association)에는 /nfc/* 가 이미 있다. 그러나 지금 서명 프로필에
+ * Associated Domains 권한이 없어 켜면 서명이 실패한다 → 애플 개발자 사이트에서 App ID 에 그 기능을 켜고 프로필을
+ * 다시 받은 뒤 GOSCA_IOS_APPLINKS=1 로 빌드한다(2026-12-20).
+ */
+if (config.expo && variant === "gosca" && process.env.GOSCA_IOS_APPLINKS === "1") {
+  // 아카페이 주소 스티커도 같은 입실 토큰이다(회원 웹 tokenFromNfcUrl 이 acapay 주소를 받고, 앱은 토큰만 꺼내 회원 웹
+  // /nfc/{token} 으로 연다 — 안드로이드 스티커 필터와 같음). 아카페이 서버에는 apple-app-site-association 이 아직 없어
+  // 올리기 전까지 아카페이 스티커는 사파리로 열린다.
+  const domains = ["applinks:apis.gosca.co.kr", "applinks:acapay.gosca.co.kr"];
+  try {
+    const host = webUrl ? new URL(webUrl).hostname : "";
+    if (host && !domains.includes(`applinks:${host}`)) domains.push(`applinks:${host}`);
+  } catch {
+    // 잘못된 주소면 운영 호스트만
+  }
+  config.expo.ios = { ...(config.expo.ios || {}), associatedDomains: domains };
+}
 // NFC 모듈(CoreNFC)은 세 앱 모두에 연결되므로 사용 문구는 모두 넣는다(없으면 심사 ITMS-90683). 읽기는 고스카만.
 if (config.expo && config.expo.ios) {
   config.expo.ios.infoPlist = {
