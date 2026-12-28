@@ -1629,7 +1629,14 @@ export default function App() {
               if (parsed.type === "GOSCA_REQUEST_NOTIFICATION_PERMISSION") {
                 let granted = false;
                 try {
-                  granted = await requestExpoNotificationPermission();
+                  const result = await requestExpoNotificationPermission();
+                  if (result === "deferred") {
+                    webviewRef.current?.injectJavaScript(
+                      buildInjectNotificationPermissionResultScript(false),
+                    );
+                    return;
+                  }
+                  granted = result === "granted";
                 } catch {
                   granted = false;
                 }

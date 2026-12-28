@@ -1,7 +1,9 @@
 import messaging from "@react-native-firebase/messaging";
 import * as Notifications from "expo-notifications";
 import type { NotificationPermissionsRequest } from "expo-notifications";
-import { PermissionsAndroid, Platform } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { createNotificationConsent, explainOnce, notificationTitle, notificationMessage, type ConsentResult } from "./notificationConsent";
+import { Alert, AppState, PermissionsAndroid, Platform } from "react-native";
 import { ensureNotifeeChannels } from "./groupedNotifications";
 
 Notifications.setNotificationHandler({
@@ -126,20 +128,6 @@ async function requestAndroidPostNotifications(): Promise<void> {
   }
 }
 
-async function requestIosFirebasePermission(): Promise<void> {
-  if (Platform.OS !== "ios") return;
-  try {
-    await messaging().requestPermission({
-      alert: true,
-      badge: true,
-      sound: true,
-      provisional: false,
-    });
-  } catch {
-    /* 이미 결정된 기기 */
-  }
-}
-
 async function registerIosForRemote(): Promise<void> {
   if (Platform.OS !== "ios") return;
   try {
@@ -212,28 +200,55 @@ async function ensureChannels(): Promise<void> {
   }
 }
 
-/** WebView에서 재요청할 때 사용 — OS 알림 권한 시트 */
-export async function requestExpoNotificationPermission(): Promise<boolean> {
+const deferredKey = "gosca.notification.deferred.v1";
+const ask = createNotificationConsent({
+  async status() {
+    const cur = await Notifications.getPermissionsAsync();
+    if (iosAllowsRemoteToken(cur)) return "granted";
+    if (!cur.canAskAgain || (Platform.OS === "android" && Number(Platform.Version) < 33)) return "blocked";
+    // Android 13 이상은 첫 요청 전에도 채널이 꺼져 있으면 denied를 반환한다.
+    return Platform.OS === "ios" && cur.status === "denied" ? "denied" : "new";
+  },
+  postponed: async () => (await AsyncStorage.getItem(deferredKey)) === "1",
+  postpone: () => AsyncStorage.setItem(deferredKey, "1"),
+  explain: () => explainOnce((resolve) => {
+    if (AppState.currentState !== "active") { resolve(null); return; }
+    Alert.alert(notificationTitle, notificationMessage, [
+      { text: "나중에", style: "cancel", onPress: () => resolve(false) },
+      { text: "계속", onPress: () => resolve(true) },
+    ], { cancelable: true, onDismiss: () => resolve(false) });
+  }, (cancel) => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "background") cancel();
+    });
+    return () => sub.remove();
+  }),
+  async request() {
+    if (Platform.OS === "android") {
+      await requestAndroidPostNotifications();
+      return iosAllowsRemoteToken(await Notifications.getPermissionsAsync());
+    }
+    return iosAllowsRemoteToken(await Notifications.requestPermissionsAsync(IOS_PERMISSIONS));
+  },
+});
+
+export async function requestExpoNotificationPermission(): Promise<ConsentResult> {
   await ensureChannels();
-  await requestAndroidPostNotifications();
-  const cur = await Notifications.getPermissionsAsync();
-  if (iosAllowsRemoteToken(cur)) {
-    await requestIosFirebasePermission();
-    return true;
-  }
-  const next = await Notifications.requestPermissionsAsync(IOS_PERMISSIONS);
-  await requestIosFirebasePermission();
-  return iosAllowsRemoteToken(next);
+  return ask(true);
 }
 
 export async function setupAppNotifications(): Promise<void> {
   await ensureChannels();
-  await requestAndroidPostNotifications();
-  const existing = await Notifications.getPermissionsAsync();
-  if (!iosAllowsRemoteToken(existing)) {
-    await Notifications.requestPermissionsAsync(IOS_PERMISSIONS);
+  if (AppState.currentState !== "active") {
+    await new Promise<void>((resolve) => {
+      const finish = () => { clearTimeout(timer); subscription.remove(); resolve(); };
+      const subscription = AppState.addEventListener("change", (s) => {
+        if (s === "active") finish();
+      });
+      const timer = setTimeout(finish, 10000);
+    });
   }
-  await requestIosFirebasePermission();
+  if (AppState.currentState === "active") await ask(false);
 }
 
 /**
