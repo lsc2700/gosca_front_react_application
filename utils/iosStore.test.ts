@@ -35,3 +35,10 @@ test("only intercept the Gosca listing", () => {
     assert.equal(goscaListing(input), false);
   }
 });
+
+test("iOS store scheme budget preserves every configured payment app", () => {
+  const raw = require("../configs/app.gosca.json").expo.ios.infoPlist.LSApplicationQueriesSchemes;
+  const built = require("../app.config.js").expo.ios.infoPlist.LSApplicationQueriesSchemes;
+  assert.deepEqual(built, [...new Set(["itms-apps", ...raw])]);
+  assert.ok(built.length <= 50);
+});
