@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 /**
@@ -5,7 +6,11 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
  * (「Error loading page」·오류 코드·net::ERR_…) 대신 보이는 앱 화면.
  * 「새로고침」은 웹뷰를 다시 띄운다. 회원 웹 docs/연결_불안정_새로고침.md 와 같은 문구.
  */
-export function ConnectionLostScreen({ onRetry }: { onRetry: () => void }) {
+export function ConnectionLostScreen({ onRetry, onVisible }: { onRetry: () => void; onVisible: (visible: boolean) => void }) {
+  useLayoutEffect(() => {
+    onVisible(true);
+    return () => onVisible(false);
+  }, [onVisible]);
   return (
     <View style={styles.root} accessibilityRole="alert">
       <Text style={styles.icon} accessible={false}>

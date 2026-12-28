@@ -749,7 +749,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webViewSession.key]);
   const [bootSplash, setBootSplash] = useState(true);
-  const { warning, maintenance, enabled: healthEnabled } = useScreenHealth(
+  const { connectionLost, warning, maintenance, enabled: healthEnabled } = useScreenHealth(
     url, nativeAppMeta.version, webViewSession.key, webViewSession.uri, webviewRef,
   );
   const [pendingLogin, setPendingLogin] = useState<number | null>(null);
@@ -1338,7 +1338,7 @@ export default function App() {
         height: deviceHeight,
       }}
     >
-      {Platform.OS === "ios" || warning || canRetryLogin ? (
+      {!connectionLost && (Platform.OS === "ios" || warning || canRetryLogin) ? (
         <Pressable
           accessibilityRole="button"
           onPress={warning ? () => {
@@ -1738,7 +1738,7 @@ export default function App() {
             loadFailedRef.current = true;
           }}
           renderError={() => (
-            <ConnectionLostScreen onRetry={retryAfterLoadError} />
+            <ConnectionLostScreen onVisible={maintenance.showConnectionError} onRetry={retryAfterLoadError} />
           )}
           // injectedJavaScript={`
           //   document.addEventListener('DOMContentLoaded', () => {

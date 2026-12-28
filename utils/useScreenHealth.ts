@@ -56,12 +56,14 @@ export function useScreenHealth(
   uri: string,
   view: { current: null | { injectJavaScript: (script: string) => void } },
 ) {
+  const [connectionLost, setConnectionLost] = useState(false);
   const [warning, setWarning] = useState<Fault | null>(null);
   const enabled = start.startsWith(stage + "/");
   const [maintenance] = useState(() => {
     let current: Incident | undefined;
     let address = uri;
     let errorPage = false;
+    let showingError = false;
     let retrySent = false;
     let active = false;
     const send = (event: Incident, action: "seen" | "retry" | "restored") => {
@@ -89,7 +91,7 @@ export function useScreenHealth(
         retrySent = false;
         send(current, "seen");
       }
-      if (!errorPage && cause !== "renderer") setWarning(cause);
+      if (!showingError && !errorPage && cause !== "renderer") setWarning(cause);
     };
     const monitor = makeMonitor(fail, () => {});
     function reset() {
@@ -98,6 +100,11 @@ export function useScreenHealth(
     }
     return {
       fail,
+      showConnectionError(visible: boolean) {
+        showingError = visible;
+        setConnectionLost(visible);
+        reset();
+      },
       start(next: string) {
         address = next;
         errorPage = false;
@@ -114,7 +121,7 @@ export function useScreenHealth(
         reset();
       },
       tick() {
-        if (!enabled || !active || !memberPage(address, start) || errorPage)
+        if (!enabled || !active || !memberPage(address, start) || showingError || errorPage)
           return;
         try {
           view.current?.injectJavaScript(probe(monitor.tick()));
@@ -123,7 +130,7 @@ export function useScreenHealth(
         }
       },
       answer(seq: unknown, state: unknown) {
-        if (!enabled || !active || errorPage || !memberPage(address, start))
+        if (!enabled || !active || showingError || errorPage || !memberPage(address, start))
           return;
         if (monitor.accept(seq, state) && state === "ok") {
           if (current) send(current, "restored");
@@ -207,5 +214,5 @@ export function useScreenHealth(
       if (flush) clearInterval(flush);
     };
   }, [maintenance, session, uri, enabled, version]);
-  return { warning, maintenance, enabled };
+  return { connectionLost, warning, maintenance, enabled };
 }
