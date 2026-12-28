@@ -147,3 +147,38 @@ test("이전 프로세스의 종료 원인은 정해진 분류만 기록한다",
     assert.equal(pattern.test(v.replace(reason, "unknown reason")), false);
   }
 });
+
+import { accepted, iosReason } from "./screenReports.ts";
+test("iOS 진단값은 허용한 분류만 남기고 서버 사건번호가 정확히 일치해야 접수된다", () => {
+  for (const name of [
+    "crash",
+    "hang",
+    "watchdog",
+    "badaccess",
+    "abort",
+    "trap",
+  ]) {
+    const cause = iosReason(name);
+    assert.ok(cause);
+    const data = incident("process", cause);
+    const wire = report("ios", "18", "4.1.16", data, "seen");
+    assert.ok(accepted(wire, 204, data.id));
+    assert.ok(!accepted(wire, 204, "wrong"));
+    assert.ok(!accepted(wire, 200, data.id));
+    assert.ok(!accepted(wire, 204, null));
+  }
+  assert.equal(iosReason("private trace"), null);
+});
+
+test("잘못된 한 건은 버리고 뒤의 앱 진단을 계속 전송한다",async()=>{
+  let stored="[]";
+  const captured:string[]=[];
+  const push=makeQueue(async()=>stored,async raw=>{stored=raw},async wire=>{
+    captured.push(wire);
+    return captured.length===1 ? "discard" : true;
+  });
+  const first=report("ios","18","4.1.16",incident("process","hang"),"seen");
+  const next=report("android","34","4.1.16",incident("login","blank"),"seen");
+  await push(first);await push(next);
+  assert.deepEqual(captured,[first,next]);assert.equal(stored,"[]");
+});

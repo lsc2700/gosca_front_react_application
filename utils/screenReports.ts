@@ -2,10 +2,21 @@ import type { Fault, Page } from "./screenHealth";
 
 // 허용된 값만 영속화한다. 사용자·지점·기기 식별자가 아닌 한 장애에만 쓰는 번호.
 export const pattern =
-  /^(ios|android)\/[0-9]{1,3}\/[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,4}\/(login|store|stores|process)\/(blank|silent|offline|boot|script|load|renderer|crash|native|anr|memory|updated)\/(seen|retry|restored)\/[a-f0-9]{8}\/[0-9]{1,5}$/;
+  /^(ios|android)\/[0-9]{1,3}\/[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,4}\/(login|store|stores|process)\/(blank|silent|offline|boot|script|load|renderer|crash|native|anr|memory|updated|hang|watchdog|badaccess|abort|trap)\/(seen|retry|restored)\/[a-f0-9]{8}\/[0-9]{1,5}$/;
 export type Incident = {
   page: Page | "process";
-  cause: Fault | "crash" | "native" | "anr" | "memory" | "updated";
+  cause:
+    | Fault
+    | "crash"
+    | "native"
+    | "anr"
+    | "memory"
+    | "updated"
+    | "hang"
+    | "watchdog"
+    | "badaccess"
+    | "abort"
+    | "trap";
   id: string;
   since: number;
 };
@@ -41,7 +52,7 @@ type Item = { at: number; value: string };
 export function makeQueue(
   read: () => Promise<string | null>,
   write: (v: string) => Promise<void>,
-  send: (s: string) => Promise<boolean>,
+  send: (s: string) => Promise<boolean | "discard">,
 ) {
   let chain = Promise.resolve();
   let retryAt = 0;
@@ -69,14 +80,14 @@ export function makeQueue(
               typeof x.value === "string" &&
               pattern.test(x.value),
           )
-          .slice(-11)
+          .slice(value ? -11 : -12)
           .map((x) => ({ at: x.at, value: x.value }));
         if (value) items.push({ at: now, value });
         queued = items.length > 0;
         if (value || startup) await write(JSON.stringify(items));
         if (now < retryAt) return;
         while (items.length) {
-          let ok = false;
+          let ok: boolean | "discard" = false;
           try {
             ok = await send(items[0].value);
           } catch {
@@ -96,4 +107,27 @@ export function makeQueue(
       });
     return chain;
   };
+}
+
+export function iosReason(raw: unknown) {
+  if (
+    raw === "crash" ||
+    raw === "hang" ||
+    raw === "watchdog" ||
+    raw === "badaccess" ||
+    raw === "abort" ||
+    raw === "trap"
+  )
+    return raw;
+  return null;
+}
+
+export function accepted(
+  value: string,
+  status: number,
+  receipt: string | null,
+) {
+  return (
+    status === 204 && pattern.test(value) && value.split("/")[6] === receipt
+  );
 }

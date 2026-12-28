@@ -1,6 +1,7 @@
 import { requireOptionalNativeModule } from "expo";
 
 type GoscaLaunchIntentNative = {
+  drainDiagnostics?: () => Promise<string[]>;
   previousExit?: () => Promise<string | null>;
   launchedFromHistory: () => boolean;
 };
@@ -36,4 +37,12 @@ export async function previousExit() {
     /* 이전 앱이거나 기록을 읽지 못하면 조회 생략 */
   }
   return null;
+}
+
+export async function drainDiagnostics() {
+  try {
+    return (await native?.drainDiagnostics?.()) ?? [];
+  } catch {
+    return [];
+  }
 }

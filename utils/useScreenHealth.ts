@@ -1,4 +1,4 @@
-import { previousExit } from "../modules/gosca-launch-intent";
+import { drainDiagnostics, previousExit } from "../modules/gosca-launch-intent";
 import { useEffect, useState } from "react";
 import { AppState, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -9,7 +9,14 @@ import {
   probe,
   type Fault,
 } from "./screenHealth";
-import { makeQueue, report, incident, type Incident } from "./screenReports";
+import {
+  accepted,
+  iosReason,
+  makeQueue,
+  report,
+  incident,
+  type Incident,
+} from "./screenReports";
 
 const key = "gosca.screen.test.v1";
 const stage = "https://apis.gosca-1.co.kr";
@@ -26,7 +33,16 @@ const enqueue = makeQueue(
         headers: { "X-Gosca-Health": value },
         signal: controller.signal,
       });
-      return response.status === 204;
+      if (response.status === 400) return "discard";
+      const receipt = response.headers.get("X-Gosca-Receipt");
+      const ok = accepted(value, response.status, receipt);
+      if (ok)
+        console.info(
+          "[gosca-test] screen-health received",
+          receipt,
+          value.split("/")[4], value.split("/")[5],
+        );
+      return ok;
     } finally {
       clearTimeout(timer);
     }
@@ -144,12 +160,31 @@ export function useScreenHealth(
   }, [enabled, version]);
   useEffect(() => {
     if (!enabled) return;
+    const collect = () => {
+      if (Platform.OS !== "ios") return;
+      void drainDiagnostics().then((items) => {
+        for (const raw of items) {
+          const cause = iosReason(raw);
+          if (cause)
+            void enqueue(
+              report(
+                "ios",
+                String(Platform.Version).split(".")[0],
+                version,
+                incident("process", cause),
+                "seen",
+              ),
+            );
+        }
+      });
+    };
     maintenance.start(uri);
     let timer: ReturnType<typeof setInterval> | undefined;
     function focus(active: boolean) {
       if (timer) clearInterval(timer);
       maintenance.focus(active);
       if (active) {
+        collect();
         timer = setInterval(maintenance.tick, interval);
         if (enabled) void enqueue(undefined, true);
       }
@@ -160,7 +195,10 @@ export function useScreenHealth(
     );
     const flush = enabled
       ? setInterval(() => {
-          if (AppState.currentState === "active") void enqueue();
+          if (AppState.currentState === "active") {
+            collect();
+            void enqueue();
+          }
         }, 60000)
       : undefined;
     return () => {
@@ -168,6 +206,6 @@ export function useScreenHealth(
       if (timer) clearInterval(timer);
       if (flush) clearInterval(flush);
     };
-  }, [maintenance, session, uri, enabled]);
+  }, [maintenance, session, uri, enabled, version]);
   return { warning, maintenance, enabled };
 }

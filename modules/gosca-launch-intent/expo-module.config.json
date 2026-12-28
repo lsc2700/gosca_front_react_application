@@ -1,5 +1,6 @@
 {
-  "platforms": ["android"],
+  "platforms": ["android", "apple"],
+  "apple": { "modules": ["GoscaLaunchIntentModule"] },
   "android": {
     "modules": ["expo.modules.goscalaunchintent.GoscaLaunchIntentModule"]
   }
