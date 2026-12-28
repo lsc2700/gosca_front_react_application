@@ -88,3 +88,18 @@ export function makeMonitor(
     },
   };
 }
+
+// 화면 복구는 로그 서버 상태와 관계없이 동작한다. 전송은 빌드 환경별 고정 주소만 허용한다.
+export function recoveryConfig(start: string, liveReports: boolean) {
+  if (start === "https://apis.gosca-1.co.kr/login/gosca") {
+    return { enabled: true, origin: "https://apis.gosca-1.co.kr", test: true };
+  }
+  if (start === "https://apis.gosca.co.kr/login/gosca") {
+    return {
+      enabled: true,
+      origin: liveReports ? "https://apis.gosca.co.kr" : null,
+      test: false,
+    };
+  }
+  return { enabled: false, origin: null, test: false };
+}

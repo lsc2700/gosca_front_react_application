@@ -1,7 +1,15 @@
+import fs from "node:fs";
+import { memberWebHosts } from "./reloadBase.ts";
+import { appMsgKeyScript, acceptWebMessage } from "./webMessageGate.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
-import { makeMonitor, memberPage, probe } from "./screenHealth.ts";
+import {
+  makeMonitor,
+  memberPage,
+  probe,
+  recoveryConfig,
+} from "./screenHealth.ts";
 import { makeQueue, pattern, report, incident } from "./screenReports.ts";
 const url = "https://apis.gosca-1.co.kr/login/gosca";
 test("로그인·지점 화면만 감시하고 결제, API, NFC, 외부 페이지에는 관여하지 않는다", () => {
@@ -170,15 +178,98 @@ test("iOS 진단값은 허용한 분류만 남기고 서버 사건번호가 정�
   assert.equal(iosReason("private trace"), null);
 });
 
-test("잘못된 한 건은 버리고 뒤의 앱 진단을 계속 전송한다",async()=>{
-  let stored="[]";
-  const captured:string[]=[];
-  const push=makeQueue(async()=>stored,async raw=>{stored=raw},async wire=>{
-    captured.push(wire);
-    return captured.length===1 ? "discard" : true;
+test("잘못된 한 건은 버리고 뒤의 앱 진단을 계속 전송한다", async () => {
+  let stored = "[]";
+  const captured: string[] = [];
+  const push = makeQueue(
+    async () => stored,
+    async (raw) => {
+      stored = raw;
+    },
+    async (wire) => {
+      captured.push(wire);
+      return captured.length === 1 ? "discard" : true;
+    },
+  );
+  const first = report(
+    "ios",
+    "18",
+    "4.1.16",
+    incident("process", "hang"),
+    "seen",
+  );
+  const next = report(
+    "android",
+    "34",
+    "4.1.16",
+    incident("login", "blank"),
+    "seen",
+  );
+  await push(first);
+  await push(next);
+  assert.deepEqual(captured, [first, next]);
+  assert.equal(stored, "[]");
+});
+
+test("운영 복구는 전송 설정과 독립적이며 시험 로그와 교차하지 않는다", () => {
+  const live = "https://apis.gosca.co.kr/login/gosca";
+  assert.deepEqual(recoveryConfig(live, false), {
+    enabled: true,
+    origin: null,
+    test: false,
   });
-  const first=report("ios","18","4.1.16",incident("process","hang"),"seen");
-  const next=report("android","34","4.1.16",incident("login","blank"),"seen");
-  await push(first);await push(next);
-  assert.deepEqual(captured,[first,next]);assert.equal(stored,"[]");
+  assert.equal(recoveryConfig(live, true).origin, "https://apis.gosca.co.kr");
+  assert.equal(recoveryConfig(url, true).origin, "https://apis.gosca-1.co.kr");
+  for (const other of [
+    "https://apis.gosca.co.kr.invalid/login/gosca",
+    live + "?test",
+    live + "/kiosk",
+    "http://localhost:3000/login/gosca",
+    "https://apis.gosca.co.kr/payment/return",
+  ]) {
+    assert.deepEqual(recoveryConfig(other, true), {
+      enabled: false,
+      origin: null,
+      test: false,
+    });
+  }
+});
+
+test("실제 운영 설정과 시험 주소에서 화면 응답 키가 브리지 검사를 통과한다", () => {
+  const app = JSON.parse(fs.readFileSync("app.json", "utf8"));
+  const live = app.expo.extra.webUrl;
+  assert.equal(live, "https://apis.gosca.co.kr/login/gosca");
+  for (const start of [live, url]) {
+    assert.equal(recoveryConfig(start, false).enabled, true);
+    const list: string[] = [];
+    const window: any = {
+      ReactNativeWebView: { postMessage: (v: string) => list.push(v) },
+    };
+    window.top = window;
+    const key = "qa-msg";
+    runInNewContext(appMsgKeyScript(memberWebHosts(start), key), {
+      window,
+      location: new URL(start),
+    });
+    runInNewContext(probe(7), {
+      window,
+      navigator: { onLine: true },
+      document: {
+        getElementById: (id: string) =>
+          id === "root"
+            ? {
+                childElementCount: 1,
+                querySelector: () => null,
+                textContent: "로그인",
+                innerText: "로그인",
+              }
+            : null,
+      },
+    });
+    const r = JSON.parse(list[0]);
+    assert.equal(r.state, "ok");
+    assert.equal(r.seq, 7);
+    assert.equal(r.msgKey, key);
+    assert.equal(acceptWebMessage(r.type, start, start, r.msgKey, key), true);
+  }
 });

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { AppState, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
+  recoveryConfig,
   interval,
   makeMonitor,
   memberPage,
@@ -18,36 +19,39 @@ import {
   type Incident,
 } from "./screenReports";
 
-const key = "gosca.screen.test.v1";
-const stage = "https://apis.gosca-1.co.kr";
-const enqueue = makeQueue(
-  () => AsyncStorage.getItem(key),
-  (v) => AsyncStorage.setItem(key, v),
-  async (value) => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    try {
-      const response = await fetch(stage + "/api/app/screen-health", {
-        method: "POST",
-        credentials: "omit",
-        headers: { "X-Gosca-Health": value },
-        signal: controller.signal,
-      });
-      if (response.status === 400) return "discard";
-      const receipt = response.headers.get("X-Gosca-Receipt");
-      const ok = accepted(value, response.status, receipt);
-      if (ok)
-        console.info(
-          "[gosca-test] screen-health received",
-          receipt,
-          value.split("/")[4], value.split("/")[5],
-        );
-      return ok;
-    } finally {
-      clearTimeout(timer);
-    }
-  },
-);
+function createReporter({ origin, test }: ReturnType<typeof recoveryConfig>) {
+  if (!origin) return async (_value?: string, _startup?: boolean) => {};
+  const key = test ? "gosca.screen.test.v1" : "gosca.screen.live.v1";
+  return makeQueue(
+    () => AsyncStorage.getItem(key),
+    (v) => AsyncStorage.setItem(key, v),
+    async (value) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const response = await fetch(origin + "/api/app/screen-health", {
+          method: "POST",
+          credentials: "omit",
+          headers: { "X-Gosca-Health": value },
+          signal: controller.signal,
+        });
+        if (response.status === 400) return "discard";
+        const receipt = response.headers.get("X-Gosca-Receipt");
+        const ok = accepted(value, response.status, receipt);
+        if (ok && test)
+          console.info(
+            "[gosca-test] screen-health received",
+            receipt,
+            value.split("/")[4],
+            value.split("/")[5],
+          );
+        return ok;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  );
+}
 
 export function useScreenHealth(
   start: string,
@@ -58,7 +62,11 @@ export function useScreenHealth(
 ) {
   const [connectionLost, setConnectionLost] = useState(false);
   const [warning, setWarning] = useState<Fault | null>(null);
-  const enabled = start.startsWith(stage + "/");
+  const [config] = useState(() =>
+    recoveryConfig(start, process.env.EXPO_PUBLIC_GOSCA_LIVE_REPORTS === "1"),
+  );
+  const { enabled } = config;
+  const [enqueue] = useState(() => createReporter(config));
   const [maintenance] = useState(() => {
     let current: Incident | undefined;
     let address = uri;
@@ -67,7 +75,7 @@ export function useScreenHealth(
     let retrySent = false;
     let active = false;
     const send = (event: Incident, action: "seen" | "retry" | "restored") => {
-      if (enabled)
+      if (config.origin)
         void enqueue(
           report(
             Platform.OS,
@@ -91,7 +99,8 @@ export function useScreenHealth(
         retrySent = false;
         send(current, "seen");
       }
-      if (!showingError && !errorPage && cause !== "renderer") setWarning(cause);
+      if (!showingError && !errorPage && cause !== "renderer")
+        setWarning(cause);
     };
     const monitor = makeMonitor(fail, () => {});
     function reset() {
@@ -121,7 +130,13 @@ export function useScreenHealth(
         reset();
       },
       tick() {
-        if (!enabled || !active || !memberPage(address, start) || showingError || errorPage)
+        if (
+          !enabled ||
+          !active ||
+          !memberPage(address, start) ||
+          showingError ||
+          errorPage
+        )
           return;
         try {
           view.current?.injectJavaScript(probe(monitor.tick()));
@@ -130,7 +145,13 @@ export function useScreenHealth(
         }
       },
       answer(seq: unknown, state: unknown) {
-        if (!enabled || !active || showingError || errorPage || !memberPage(address, start))
+        if (
+          !enabled ||
+          !active ||
+          showingError ||
+          errorPage ||
+          !memberPage(address, start)
+        )
           return;
         if (monitor.accept(seq, state) && state === "ok") {
           if (current) send(current, "restored");
@@ -151,7 +172,7 @@ export function useScreenHealth(
     };
   });
   useEffect(() => {
-    if (!enabled || Platform.OS !== "android") return;
+    if (!config.origin || Platform.OS !== "android") return;
     void previousExit().then((reason) => {
       if (reason)
         void enqueue(
@@ -164,11 +185,11 @@ export function useScreenHealth(
           ),
         );
     });
-  }, [enabled, version]);
+  }, [config, enqueue, version]);
   useEffect(() => {
     if (!enabled) return;
     const collect = () => {
-      if (Platform.OS !== "ios") return;
+      if (!config.origin || Platform.OS !== "ios") return;
       void drainDiagnostics().then((items) => {
         for (const raw of items) {
           const cause = iosReason(raw);
@@ -193,14 +214,14 @@ export function useScreenHealth(
       if (active) {
         collect();
         timer = setInterval(maintenance.tick, interval);
-        if (enabled) void enqueue(undefined, true);
+        if (config.origin) void enqueue(undefined, true);
       }
     }
     focus(AppState.currentState === "active");
     const subscription = AppState.addEventListener("change", (s) =>
       focus(s === "active"),
     );
-    const flush = enabled
+    const flush = config.origin
       ? setInterval(() => {
           if (AppState.currentState === "active") {
             collect();
@@ -213,6 +234,6 @@ export function useScreenHealth(
       if (timer) clearInterval(timer);
       if (flush) clearInterval(flush);
     };
-  }, [maintenance, session, uri, enabled, version]);
+  }, [maintenance, session, uri, enabled, version, config, enqueue]);
   return { connectionLost, warning, maintenance, enabled };
 }
