@@ -1,8 +1,12 @@
 import { requireOptionalNativeModule } from "expo";
 
-type GoscaLaunchIntentNative = { launchedFromHistory: () => boolean };
+type GoscaLaunchIntentNative = {
+  previousExit?: () => Promise<string | null>;
+  launchedFromHistory: () => boolean;
+};
 
-const native = requireOptionalNativeModule<GoscaLaunchIntentNative>("GoscaLaunchIntent");
+const native =
+  requireOptionalNativeModule<GoscaLaunchIntentNative>("GoscaLaunchIntent");
 
 /**
  * 안드로이드에서 처음 실행 인텐트가 예전 것이면 true: 최근 앱 목록에서 다시 열었거나, 시스템이 프로세스만 정리한 뒤
@@ -15,4 +19,21 @@ export function launchedFromHistory(): boolean {
   } catch {
     return false;
   }
+}
+
+export async function previousExit() {
+  try {
+    const value = await native?.previousExit?.();
+    if (
+      value === "crash" ||
+      value === "native" ||
+      value === "anr" ||
+      value === "memory" ||
+      value === "updated"
+    )
+      return value;
+  } catch {
+    /* 이전 앱이거나 기록을 읽지 못하면 조회 생략 */
+  }
+  return null;
 }

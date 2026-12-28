@@ -1,6 +1,9 @@
 package expo.modules.goscalaunchintent
 
 import android.content.Intent
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.os.Build
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -13,6 +16,31 @@ import expo.modules.kotlin.modules.ModuleDefinition
 class GoscaLaunchIntentModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("GoscaLaunchIntent")
+
+    // 지난 실행의 종료 분류만 반환한다. 설명, 메모리 덤프, 스택, 패키지명은 내보내지 않는다.
+    AsyncFunction("previousExit") {
+      val ctx = appContext.reactContext
+      if (ctx == null || Build.VERSION.SDK_INT < 30) return@AsyncFunction null
+      val prefs = ctx.getSharedPreferences("gosca.screen.test", 0)
+      val since = prefs.getLong("checked", 0L)
+      val now = System.currentTimeMillis()
+      prefs.edit().putLong("checked", now).apply()
+      if (since == 0L) return@AsyncFunction null
+      val am = ctx.getSystemService(ActivityManager::class.java)
+      val record = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 8)
+        .firstOrNull { it.processName == ctx.packageName } ?: return@AsyncFunction null
+      if (record.timestamp <= since || record.timestamp > now || now - record.timestamp > 86400000L) {
+        return@AsyncFunction null
+      }
+      when (record.reason) {
+        ApplicationExitInfo.REASON_CRASH -> "crash"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "native"
+        ApplicationExitInfo.REASON_ANR -> "anr"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "memory"
+        ApplicationExitInfo.REASON_PACKAGE_UPDATED -> "updated"
+        else -> null
+      }
+    }
 
     Function("launchedFromHistory") {
       val flags = appContext.currentActivity?.intent?.flags ?: 0

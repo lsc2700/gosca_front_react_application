@@ -1,0 +1,173 @@
+import { previousExit } from "../modules/gosca-launch-intent";
+import { useEffect, useState } from "react";
+import { AppState, Platform } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import {
+  interval,
+  makeMonitor,
+  memberPage,
+  probe,
+  type Fault,
+} from "./screenHealth";
+import { makeQueue, report, incident, type Incident } from "./screenReports";
+
+const key = "gosca.screen.test.v1";
+const stage = "https://apis.gosca-1.co.kr";
+const enqueue = makeQueue(
+  () => AsyncStorage.getItem(key),
+  (v) => AsyncStorage.setItem(key, v),
+  async (value) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(stage + "/api/app/screen-health", {
+        method: "POST",
+        credentials: "omit",
+        headers: { "X-Gosca-Health": value },
+        signal: controller.signal,
+      });
+      return response.status === 204;
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+);
+
+export function useScreenHealth(
+  start: string,
+  version: string,
+  session: number,
+  uri: string,
+  view: { current: null | { injectJavaScript: (script: string) => void } },
+) {
+  const [warning, setWarning] = useState<Fault | null>(null);
+  const enabled = start.startsWith(stage + "/");
+  const [maintenance] = useState(() => {
+    let current: Incident | undefined;
+    let address = uri;
+    let errorPage = false;
+    let retrySent = false;
+    let active = false;
+    const send = (event: Incident, action: "seen" | "retry" | "restored") => {
+      if (enabled)
+        void enqueue(
+          report(
+            Platform.OS,
+            String(Platform.Version).split(".")[0],
+            version,
+            event,
+            action,
+          ),
+        );
+    };
+    const fail = (cause: Fault) => {
+      if (!enabled) return;
+      if (cause === "load") {
+        errorPage = true;
+        setWarning(null);
+      }
+      const page = memberPage(address, start);
+      if (!active || !page) return;
+      if (!current) {
+        current = incident(page, cause);
+        retrySent = false;
+        send(current, "seen");
+      }
+      if (!errorPage && cause !== "renderer") setWarning(cause);
+    };
+    const monitor = makeMonitor(fail, () => {});
+    function reset() {
+      monitor.reset();
+      setWarning(null);
+    }
+    return {
+      fail,
+      start(next: string) {
+        address = next;
+        errorPage = false;
+        reset();
+      },
+      move(next: string) {
+        if (next === address) return;
+        address = next;
+        reset();
+        if (!memberPage(address, start)) current = undefined;
+      },
+      focus(value: boolean) {
+        active = value;
+        reset();
+      },
+      tick() {
+        if (!enabled || !active || !memberPage(address, start) || errorPage)
+          return;
+        try {
+          view.current?.injectJavaScript(probe(monitor.tick()));
+        } catch {
+          /* 다음 점검에서 응답 여부 확인 */
+        }
+      },
+      answer(seq: unknown, state: unknown) {
+        if (!enabled || !active || errorPage || !memberPage(address, start))
+          return;
+        if (monitor.accept(seq, state) && state === "ok") {
+          if (current) send(current, "restored");
+          current = undefined;
+          setWarning(null);
+        }
+      },
+      retry() {
+        if (current && !retrySent) {
+          send(current, "retry");
+          retrySent = true;
+        }
+        reset();
+      },
+      allowed() {
+        return Boolean(memberPage(address, start));
+      },
+    };
+  });
+  useEffect(() => {
+    if (!enabled || Platform.OS !== "android") return;
+    void previousExit().then((reason) => {
+      if (reason)
+        void enqueue(
+          report(
+            "android",
+            String(Platform.Version),
+            version,
+            incident("process", reason),
+            "seen",
+          ),
+        );
+    });
+  }, [enabled, version]);
+  useEffect(() => {
+    if (!enabled) return;
+    maintenance.start(uri);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    function focus(active: boolean) {
+      if (timer) clearInterval(timer);
+      maintenance.focus(active);
+      if (active) {
+        timer = setInterval(maintenance.tick, interval);
+        if (enabled) void enqueue(undefined, true);
+      }
+    }
+    focus(AppState.currentState === "active");
+    const subscription = AppState.addEventListener("change", (s) =>
+      focus(s === "active"),
+    );
+    const flush = enabled
+      ? setInterval(() => {
+          if (AppState.currentState === "active") void enqueue();
+        }, 60000)
+      : undefined;
+    return () => {
+      subscription.remove();
+      if (timer) clearInterval(timer);
+      if (flush) clearInterval(flush);
+    };
+  }, [maintenance, session, uri, enabled]);
+  return { warning, maintenance, enabled };
+}

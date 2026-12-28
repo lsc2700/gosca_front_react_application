@@ -69,6 +69,8 @@ import {
   setupAppNotifications,
 } from "./utils/setupNotifications";
 import { GoscaAdMobBanner } from "./utils/GoscaAdMobBanner";
+import { useScreenHealth } from "./utils/useScreenHealth";
+import { watchBundle } from "./utils/screenHealth";
 import { ConnectionLostScreen } from "./utils/ConnectionLostScreen";
 import {
   GoscaAdMobNative,
@@ -747,6 +749,9 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webViewSession.key]);
   const [bootSplash, setBootSplash] = useState(true);
+  const { warning, maintenance, enabled: healthEnabled } = useScreenHealth(
+    url, nativeAppMeta.version, webViewSession.key, webViewSession.uri, webviewRef,
+  );
   const [pendingLogin, setPendingLogin] = useState<number | null>(null);
   const [slowLogin, setSlowLogin] = useState<number | null>(null);
   useEffect(() => {
@@ -899,7 +904,7 @@ export default function App() {
       // 입실 화면(/nfc/…)·서버 API·바깥 화면은 다시 열면 요청이 또 나가거나 깨지므로 시작 주소로(pickReloadBase).
       const nextUri = pickReloadBase(currentUriRef.current, url);
       currentUriRef.current = nextUri;
-      console.warn("[gosca] remount webview", reason, nextUri);
+      console.warn("[gosca] remount webview");
       nfcWebViewSwapRef.current = true;
       setWebViewSession((prev) => ({ key: prev.key + 1, uri: nextUri }));
     },
@@ -929,9 +934,10 @@ export default function App() {
 
   /** 연결 안내 화면의 「새로고침」: 조용한 재시도 횟수를 비우고 웹뷰를 다시 띄운다. */
   const retryAfterLoadError = useCallback(() => {
+    maintenance.retry();
     quietReloadsRef.current = 0;
     remountWebView("user retry");
-  }, [remountWebView]);
+  }, [remountWebView, maintenance]);
 
   const armLoadWatch = useCallback(() => {
     clearRecoveryTimer();
@@ -1332,19 +1338,22 @@ export default function App() {
         height: deviceHeight,
       }}
     >
-      {Platform.OS === "ios" || canRetryLogin ? (
+      {Platform.OS === "ios" || warning || canRetryLogin ? (
         <Pressable
           accessibilityRole="button"
-          onPress={canRetryLogin ? retryAfterLoadError : reloadFreshWeb}
+          onPress={warning ? () => {
+            if (maintenance.allowed()) retryAfterLoadError();
+          } : canRetryLogin ? retryAfterLoadError : reloadFreshWeb}
           style={{
             alignItems: "center",
             justifyContent: "center",
+            minHeight: warning ? 52 : 44,
             paddingVertical: 8,
             backgroundColor: "#111827",
           }}
         >
           <Text style={{ color: "#ffffff", fontSize: 15, fontWeight: "700" }}>
-            {canRetryLogin ? "연결이 지연되고 있습니다 · 다시 시도" : "새로고침"}
+            {warning === "offline" ? "인터넷 연결을 확인해 주세요 · 다시 연결" : warning ? "화면이 응답하지 않아요 · 다시 연결" : canRetryLogin ? "연결이 지연되고 있습니다 · 다시 시도" : "새로고침"}
           </Text>
         </Pressable>
       ) : null}
@@ -1370,6 +1379,7 @@ export default function App() {
             (function() {
               try { window.__GOSCA_NATIVE_APP__ = ${JSON.stringify(nativeAppMeta)}; } catch (e) {}
               ${appMsgKeyScript(MEMBER_WEB_HOSTS_FOR_KEY, APP_MSG_KEY)}
+              ${healthEnabled ? watchBundle : ""}
               var _open = window.open;
               window.open = function(u){
                 try {
@@ -1411,6 +1421,11 @@ export default function App() {
                 )
               )
                 return;
+              if (parsed.type === "GOSCA_SCREEN_STATE") {
+                const answer = parsed as {seq?:unknown;state?:unknown};
+                maintenance.answer(answer.seq,answer.state);
+                return;
+              }
               noteKeyedWebMessage((parsed as { msgKey?: unknown }).msgKey);
               // 열쇠 없이 받은 것을 웹이 열쇠를 실어 다시 보낸 경우(같은 msgId)는 한 번만 실행한다.
               if (!firstWebMessage((parsed as { msgId?: unknown }).msgId))
@@ -1674,8 +1689,8 @@ export default function App() {
             }
           }}
           onLoadStart={({ nativeEvent }) => {
-            setPendingLogin(!pageShownRef.current && isBootLogin(nativeEvent.url, url)
-              ? webViewSession.key : null);
+            if (!healthEnabled) setPendingLogin(!pageShownRef.current && isBootLogin(nativeEvent.url, url) ? webViewSession.key : null);
+            maintenance.start(nativeEvent.url);
             const loadingOwnWeb = isOwnPage(nativeEvent.url);
             loadPendingSinceRef.current = Date.now();
             // 안드로이드 웹뷰는 화면 안 이동(pushState)에도 onLoadStart 를 보내고 onLoadEnd 는 보내지 않아 대기열이 멈춘다.
@@ -1700,7 +1715,7 @@ export default function App() {
           onError={(syntheticEvent) => {
             setPendingLogin(null);
             const { nativeEvent } = syntheticEvent;
-            console.warn("WebView error: ", nativeEvent);
+            console.warn("[gosca] WebView load failed", nativeEvent.code);
             const cancelled = isCancelledWebViewLoad({
               code: nativeEvent.code,
               description: nativeEvent.description,
@@ -1712,8 +1727,9 @@ export default function App() {
               return;
             }
             setBootSplash(false);
+            maintenance.fail("load");
             const action = keepOrReloadQuietly(
-              String(nativeEvent.description ?? "load error"),
+              "load error",
             );
             // 곧 다시 띄우면 오류 화면을 잠깐도 보이지 않는다. 아니면 renderError(연결 안내)가 뜬다.
             if (action === "remount") syntheticEvent.preventDefault();
@@ -1732,7 +1748,8 @@ export default function App() {
           //   });
           // `}
           onNavigationStateChange={(nav: navType) => {
-            if (!isBootLogin(nav.url, url)) setPendingLogin(null);
+            if (!healthEnabled && !isBootLogin(nav.url, url)) setPendingLogin(null);
+            maintenance.move(nav.url);
             currentUriRef.current = rememberWebViewUrl(
               currentUriRef.current,
               nav.url,
@@ -1746,9 +1763,11 @@ export default function App() {
             });
           }}
           onContentProcessDidTerminate={() => {
+            maintenance.fail("renderer");
             recoverDeadWebView();
           }}
           onRenderProcessGone={() => {
+            maintenance.fail("renderer");
             recoverDeadWebView();
           }}
           onLoadEnd={(event) => {
