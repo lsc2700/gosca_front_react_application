@@ -88,6 +88,7 @@ import {
   isCancelledWebViewLoad,
   rememberWebViewUrl,
   WEBVIEW_LOAD_WATCH_MS,
+  isBootLogin,
   WEBVIEW_RECOVERY_WINDOW_MS,
 } from "./utils/recoverDeadWebView";
 import Constants from "expo-constants";
@@ -746,6 +747,16 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webViewSession.key]);
   const [bootSplash, setBootSplash] = useState(true);
+  const [pendingLogin, setPendingLogin] = useState<number | null>(null);
+  const [slowLogin, setSlowLogin] = useState<number | null>(null);
+  useEffect(() => {
+    setSlowLogin(null);
+    if (pendingLogin === null || pendingLogin !== webViewSession.key) return;
+    const timer = setTimeout(() => setSlowLogin(pendingLogin), WEBVIEW_LOAD_WATCH_MS + 5000);
+    return () => clearTimeout(timer);
+  }, [pendingLogin, webViewSession.key]);
+  const canRetryLogin = slowLogin === webViewSession.key && pendingLogin === slowLogin &&
+    !bootSplash && isBootLogin(navState.url || webViewSession.uri, url);
   const reloadFreshWeb = useCallback(() => {
     // 결제(PG·카드사) 같은 바깥 화면은 다시 열면 결제가 깨진다 → 우리 웹 주소만 그대로, 아니면 시작 주소로.
     const next = withReloadToken(pickReloadBase(currentUriRef.current, url));
@@ -1321,9 +1332,10 @@ export default function App() {
         height: deviceHeight,
       }}
     >
-      {Platform.OS === "ios" ? (
+      {Platform.OS === "ios" || canRetryLogin ? (
         <Pressable
-          onPress={reloadFreshWeb}
+          accessibilityRole="button"
+          onPress={canRetryLogin ? retryAfterLoadError : reloadFreshWeb}
           style={{
             alignItems: "center",
             justifyContent: "center",
@@ -1332,7 +1344,7 @@ export default function App() {
           }}
         >
           <Text style={{ color: "#ffffff", fontSize: 15, fontWeight: "700" }}>
-            새로고침
+            {canRetryLogin ? "연결이 지연되고 있습니다 · 다시 시도" : "새로고침"}
           </Text>
         </Pressable>
       ) : null}
@@ -1451,6 +1463,7 @@ export default function App() {
                 return;
               }
               if (parsed.type === "GOSCA_WEB_READY") {
+                setPendingLogin(null);
                 // 웹이 이벤트를 받을 준비가 됐다(약속 8-4). 그 전에 보낸 것을 다시 보낸다.
                 // ack: 회원 웹이 누름 받음 확인(GOSCA_PUSH_OPEN_ACK)을 보낸다는 표시(옛 웹은 없음)
                 const readyAck = (parsed as { ack?: unknown }).ack;
@@ -1654,6 +1667,8 @@ export default function App() {
             }
           }}
           onLoadStart={({ nativeEvent }) => {
+            setPendingLogin(!pageShownRef.current && isBootLogin(nativeEvent.url, url)
+              ? webViewSession.key : null);
             const loadingOwnWeb = isOwnPage(nativeEvent.url);
             loadPendingSinceRef.current = Date.now();
             // 안드로이드 웹뷰는 화면 안 이동(pushState)에도 onLoadStart 를 보내고 onLoadEnd 는 보내지 않아 대기열이 멈춘다.
@@ -1676,6 +1691,7 @@ export default function App() {
             setBootSplash(false);
           }}
           onError={(syntheticEvent) => {
+            setPendingLogin(null);
             const { nativeEvent } = syntheticEvent;
             console.warn("WebView error: ", nativeEvent);
             const cancelled = isCancelledWebViewLoad({
@@ -1709,6 +1725,7 @@ export default function App() {
           //   });
           // `}
           onNavigationStateChange={(nav: navType) => {
+            if (!isBootLogin(nav.url, url)) setPendingLogin(null);
             currentUriRef.current = rememberWebViewUrl(
               currentUriRef.current,
               nav.url,
@@ -1728,6 +1745,7 @@ export default function App() {
             recoverDeadWebView();
           }}
           onLoadEnd={(event) => {
+            setPendingLogin(null);
             clearRecoveryTimer();
             const description = (event.nativeEvent as { description?: string })
               .description;

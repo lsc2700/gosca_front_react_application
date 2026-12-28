@@ -57,3 +57,14 @@ export function shouldCoverWithRefresh(_input: {
 }): boolean {
   return false;
 }
+
+/** 처음 여는 회원 로그인 화면에서만 수동 복구를 보인다. */
+export function isBootLogin(href: string, start: string): boolean {
+  try {
+    const page = new URL(href);
+    return page.protocol === "https:" && page.origin === new URL(start).origin &&
+      page.pathname === "/login/gosca";
+  } catch {
+    return false;
+  }
+}

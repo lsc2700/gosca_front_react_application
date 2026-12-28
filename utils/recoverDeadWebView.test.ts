@@ -5,6 +5,7 @@ import {
   decideWebViewRecovery,
   isCancelledWebViewLoad,
   hasWebViewPainted,
+  isBootLogin,
   rememberWebViewUrl,
   shouldCoverWithRefresh,
 } from "./recoverDeadWebView.ts";
@@ -108,4 +109,14 @@ test("버튼으로 끊긴 로드는 새로고침 화면이 아니다", () => {
     }),
     false,
   );
+});
+
+test("시작 화면만 복구하고 결제·지점·외부 인증은 유지한다", () => {
+  const root = "https://apis.gosca-1.co.kr";
+  const start = root + "/login/gosca";
+  assert.equal(isBootLogin(start + "?reload=1", start), true);
+  for (const href of ["", "about:blank", root + "/store", root + "/payment",
+    "https://external.example/login/gosca", "http://apis.gosca-1.co.kr/login/gosca"]) {
+    assert.equal(isBootLogin(href, start), false);
+  }
 });

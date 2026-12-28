@@ -3,7 +3,7 @@
     "name": "고스카",
     "slug": "gosca",
     "owner": "gosca",
-    "version": "4.1.15",
+    "version": "4.1.16",
     "orientation": "portrait",
     "icon": "./assets/gosca/icon.png",
     "scheme": "gosca",
@@ -100,12 +100,12 @@
       "entitlements": {
         "com.apple.developer.nfc.readersession.formats": ["TAG"]
       },
-      "version": "4.1.15",
+      "version": "4.1.16",
       "buildNumber": "43",
       "bundleIdentifier": "com.gosca.users"
     },
     "android": {
-      "version": "4.1.15",
+      "version": "4.1.16",
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/gosca/adaptive-icon.png",
