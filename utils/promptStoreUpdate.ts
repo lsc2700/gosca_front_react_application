@@ -1,3 +1,4 @@
+import { createIosStoreOpener, goscaListing } from "./iosStore";
 import Constants from "expo-constants";
 import { Alert, Linking, Platform } from "react-native";
 
@@ -54,7 +55,24 @@ export function nativeStoreUrl(): string {
   return GOSCA_ANDROID_PLAY_URL;
 }
 
+export const guardedIosStore = Platform.OS === "ios" && isGoscaStoreBinary() &&
+  Constants.expoConfig?.ios?.infoPlist?.LSApplicationQueriesSchemes?.includes("itms-apps") === true;
+
+const launchIosStore = createIosStoreOpener({
+  canOpenURL: url => Linking.canOpenURL(url),
+  openURL: url => Linking.openURL(url),
+  unavailable: () => Alert.alert(
+    "App Store를 열 수 없어요",
+    "기기 설정에서 App Store 사용이 허용되어 있는지 확인해 주세요. 스토어를 열 수 있다면 ‘고스카’를 검색해 주세요.",
+    [{ text: "확인" }],
+  ),
+});
+
 export function openNativeStore(): void {
+  if (guardedIosStore) {
+    void launchIosStore(false);
+    return;
+  }
   void Linking.openURL(nativeStoreUrl());
 }
 
@@ -85,6 +103,10 @@ export async function openStoreFromWeb(payload: {
   url?: unknown;
   fallbackUrl?: unknown;
 }): Promise<void> {
+  if (guardedIosStore) {
+    const review = goscaListing(payload.url) && /[?&]action=write-review(?:&|$)/.test(String(payload.url));
+    return launchIosStore(review);
+  }
   const candidates = [payload.url, payload.fallbackUrl].filter(isTrustedStoreUrl);
   candidates.push(nativeStoreUrl());
   for (const candidate of candidates) {

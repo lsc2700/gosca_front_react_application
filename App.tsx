@@ -24,6 +24,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { keyboardBottomPadding } from "./utils/keyboardInset";
 import { subscribeKeyboardInset } from "./modules/gosca-keyboard-inset";
 import { launchedFromHistory } from "./modules/gosca-launch-intent";
+import { goscaListing } from "./utils/iosStore";
 import { iosSchemes } from "./constants/iosSchemes";
 import { displayGroupedAndroidNotification } from "./utils/groupedNotifications";
 import {
@@ -81,6 +82,7 @@ import { shareReceiptImageFromWebPayload } from "./utils/shareReceiptImageNative
 import { initAdMobAfterTracking } from "./utils/initAdMob";
 import { fetchLocationForNearMe } from "./utils/fetchLocationForNearMe";
 import {
+  guardedIosStore,
   openStoreFromWeb,
   promptStoreUpdateOnLaunch,
 } from "./utils/promptStoreUpdate";
@@ -233,6 +235,7 @@ const MEMBER_WEB_HOSTS_FOR_KEY = memberWebHosts(url);
 
 const storeReviewModule = requireOptionalNativeModule("ExpoStoreReview");
 const nativeAppMeta = {
+  guardedIosStore,
   exitReview: !!storeReviewModule,
   /** 이 앱은 회원 웹 전용 메시지에 열쇠(__GOSCA_APP_MSG_KEY__)를 요구한다 → 웹은 열쇠를 기다렸다 실어 보낸다 */
   msgKey: true,
@@ -1187,6 +1190,10 @@ export default function App() {
 
     if (Platform.OS === "ios") {
       const scheme = url.split(":")[0] + "://"; // URL의 스킴 추출
+      if (guardedIosStore && goscaListing(url)) {
+        void openStoreFromWeb({ url });
+        return false;
+      }
       if (iosSchemes.includes(scheme)) {
         Linking.openURL(url)
           .then(() => console.log("URL 성공적으로 열림:", url))
