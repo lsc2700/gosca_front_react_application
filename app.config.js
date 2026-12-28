@@ -81,7 +81,7 @@ if (config.expo) config.expo = withLaunchRestoreFlag(config.expo);
 if (variant === "gosca") {
   const plist = config.expo.ios.infoPlist;
   const existing = plist.LSApplicationQueriesSchemes || [];
-  plist.LSApplicationQueriesSchemes = ["itms-apps", ...existing.filter(s => s !== "itms-apps")];
+  plist.LSApplicationQueriesSchemes = [...new Set(["itms-apps", ...existing])];
 }
 
 module.exports = config;
