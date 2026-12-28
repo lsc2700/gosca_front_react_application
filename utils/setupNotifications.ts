@@ -3,7 +3,7 @@ import * as Notifications from "expo-notifications";
 import type { NotificationPermissionsRequest } from "expo-notifications";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createNotificationConsent, explainOnce, notificationTitle, notificationMessage, type ConsentResult } from "./notificationConsent";
-import { Alert, AppState, PermissionsAndroid, Platform } from "react-native";
+import { Alert, AppState, Platform } from "react-native";
 import { ensureNotifeeChannels } from "./groupedNotifications";
 
 Notifications.setNotificationHandler({
@@ -112,22 +112,6 @@ async function ensureAndroidChannels(): Promise<void> {
   ]);
 }
 
-async function requestAndroidPostNotifications(): Promise<void> {
-  if (Platform.OS !== "android") return;
-  const api =
-    typeof Platform.Version === "number"
-      ? Platform.Version
-      : Number.parseInt(String(Platform.Version), 10);
-  if (!Number.isFinite(api) || api < 33) return;
-  try {
-    await PermissionsAndroid.request(
-      PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
-    );
-  } catch {
-    /* expo-notifications 가 이미 요청한 기기 */
-  }
-}
-
 async function registerIosForRemote(): Promise<void> {
   if (Platform.OS !== "ios") return;
   try {
@@ -224,10 +208,7 @@ const ask = createNotificationConsent({
     return () => sub.remove();
   }),
   async request() {
-    if (Platform.OS === "android") {
-      await requestAndroidPostNotifications();
-      return iosAllowsRemoteToken(await Notifications.getPermissionsAsync());
-    }
+    // 같은 Expo 모듈로 요청하고 읽어 Android 영구 거절 이력도 반영한다.
     return iosAllowsRemoteToken(await Notifications.requestPermissionsAsync(IOS_PERMISSIONS));
   },
 });
