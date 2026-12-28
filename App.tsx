@@ -1338,12 +1338,12 @@ export default function App() {
         height: deviceHeight,
       }}
     >
-      {!connectionLost && (Platform.OS === "ios" || warning || canRetryLogin) ? (
+      {!connectionLost && (warning || canRetryLogin) ? (
         <Pressable
           accessibilityRole="button"
           onPress={warning ? () => {
             if (maintenance.allowed()) retryAfterLoadError();
-          } : canRetryLogin ? retryAfterLoadError : reloadFreshWeb}
+          } : retryAfterLoadError}
           style={{
             alignItems: "center",
             justifyContent: "center",
@@ -1353,7 +1353,7 @@ export default function App() {
           }}
         >
           <Text style={{ color: "#ffffff", fontSize: 15, fontWeight: "700" }}>
-            {warning === "offline" ? "인터넷 연결을 확인해 주세요 · 다시 연결" : warning ? "화면이 응답하지 않아요 · 다시 연결" : canRetryLogin ? "연결이 지연되고 있습니다 · 다시 시도" : "새로고침"}
+            {warning === "offline" ? "인터넷 연결을 확인해 주세요 · 다시 연결" : warning ? "화면이 응답하지 않아요 · 다시 연결" : "연결이 지연되고 있습니다 · 다시 시도"}
           </Text>
         </Pressable>
       ) : null}
