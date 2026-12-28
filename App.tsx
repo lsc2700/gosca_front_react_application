@@ -1,4 +1,4 @@
-// import AsyncStorage from "@react-native-async-storage/async-storage";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 // import * as Location from "expo-location";
 import messaging from "@react-native-firebase/messaging";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -93,6 +93,8 @@ import {
   isBootLogin,
   WEBVIEW_RECOVERY_WINDOW_MS,
 } from "./utils/recoverDeadWebView";
+import { requireOptionalNativeModule } from "expo";
+import {exitPage,offerReview} from "./utils/exitReview";
 import Constants from "expo-constants";
 import { handleNfcWebMessage } from "./utils/nfcTagToken";
 import {
@@ -229,7 +231,9 @@ const url =
 /** 앱 열쇠를 넣을 회원 웹 호스트 */
 const MEMBER_WEB_HOSTS_FOR_KEY = memberWebHosts(url);
 
+const storeReviewModule = requireOptionalNativeModule("ExpoStoreReview");
 const nativeAppMeta = {
+  exitReview: !!storeReviewModule,
   /** 이 앱은 회원 웹 전용 메시지에 열쇠(__GOSCA_APP_MSG_KEY__)를 요구한다 → 웹은 열쇠를 기다렸다 실어 보낸다 */
   msgKey: true,
   version: String(Constants.expoConfig?.version ?? "4.1.10"),
@@ -752,6 +756,8 @@ export default function App() {
   const { connectionLost, warning, maintenance, enabled: healthEnabled } = useScreenHealth(
     url, nativeAppMeta.version, webViewSession.key, webViewSession.uri, webviewRef,
   );
+  const reviewBlocked = useRef(true);
+  reviewBlocked.current = !!(warning || connectionLost || bootSplash);
   const [pendingLogin, setPendingLogin] = useState<number | null>(null);
   const [slowLogin, setSlowLogin] = useState<number | null>(null);
   useEffect(() => {
@@ -1530,6 +1536,23 @@ export default function App() {
                 if (typeof url === "string" && url.startsWith("http")) {
                   currentUriRef.current = url;
                 }
+                return;
+              }
+              if (parsed.type === "GOSCA_EXIT_REVIEW") {
+                const sender=event.nativeEvent.url;
+                const page=currentUriRef.current;
+                if (!sender || !isOwnPage(sender) || !isOwnPage(page) || !exitPage(page) ||
+                  !["com.gosca.users","com.user.gosca"].includes(nativeAppMeta.bundleId) ||
+                  !storeReviewModule || reviewBlocked.current) return;
+                const StoreReview: typeof import("expo-store-review") = require("expo-store-review");
+                const key="gosca.review.attempts.v1";
+                void offerReview(
+                  () => !reviewBlocked.current && AppState.currentState === "active" && currentUriRef.current === page && pageShownRef.current,
+                  StoreReview.isAvailableAsync,
+                  () => AsyncStorage.getItem(key),
+                  (value) => AsyncStorage.setItem(key,value),
+                  StoreReview.requestReview
+                );
                 return;
               }
               if (parsed.type === "GOSCA_OPEN_STORE") {
