@@ -32,30 +32,7 @@ export function createNotificationConsent(ports: {
   };
 }
 
-/** 네이티브 창이 응답 없이 사라져도 다음 요청을 잠그지 않는다. */
-export function explainOnce(
-  show: (finish: (answer: boolean | null) => void) => void,
-  onBackground: (cancel: () => void) => () => void,
-  timeoutMs = 120000,
-) {
-  return new Promise<boolean | null>((resolve, reject) => {
-    let done = false;
-    let unsubscribe = () => {};
-    const finish = (answer: boolean | null) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      unsubscribe();
-      resolve(answer);
-    };
-    const timer = setTimeout(() => finish(null), timeoutMs);
-    try {
-      unsubscribe = onBackground(() => finish(null));
-      show(finish);
-    } catch (error) {
-      clearTimeout(timer);
-      unsubscribe();
-      reject(error);
-    }
-  });
+/** 화면 위에 남아 있는 권한 안내는 실제 선택 또는 닫기 응답까지 유지한다. */
+export function explainOnce(show: (finish: (answer: boolean | null) => void) => void) {
+  return new Promise<boolean | null>(resolve => show(resolve));
 }

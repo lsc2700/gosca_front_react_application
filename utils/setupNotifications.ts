@@ -201,11 +201,6 @@ const ask = createNotificationConsent({
       { text: "나중에", style: "cancel", onPress: () => resolve(false) },
       { text: "계속", onPress: () => resolve(true) },
     ], { cancelable: true, onDismiss: () => resolve(false) });
-  }, (cancel) => {
-    const sub = AppState.addEventListener("change", (state) => {
-      if (state === "background") cancel();
-    });
-    return () => sub.remove();
   }),
   async request() {
     // 같은 Expo 모듈로 요청하고 읽어 Android 영구 거절 이력도 반영한다.

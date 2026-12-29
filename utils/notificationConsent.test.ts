@@ -51,17 +51,14 @@ test("앱 비활성으로 안내하지 못했을 때는 나중에 선택으로 �
   assert.equal(persisted, false);
 });
 
-test("응답 없이 사라진 창의 잠금을 해제한다", async () => {
-  let cleaned = 0;
-  assert.equal(await explainOnce(() => {}, () => () => { cleaned++; }, 5), null);
-  assert.equal(cleaned, 1);
-});
-test("백그라운드 전환 후 늦은 승인 콜백은 무시한다", async () => {
-  let cancel = () => {};
-  const result = explainOnce((finish) => { cancel(); finish(true); }, (stop) => {
-    cancel = stop; return () => {};
-  });
-  assert.equal(await result, null);
+test("복귀 후 안내 응답은 첫 선택 한 번만 반영한다", async () => {
+  let select!: (choice: boolean | null) => void;
+  const result = explainOnce(answer => { select = answer; });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  select(true);
+  select(false);
+  assert.equal(await result, true);
+  assert.equal(await explainOnce(answer => answer(null)), null);
 });
 test("직접 설정에서 재시도 가능 여부를 구분한다", async () => {
   assert.equal(await fixture("blocked").ask(true), "blocked");

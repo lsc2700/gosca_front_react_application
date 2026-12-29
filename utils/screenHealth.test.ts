@@ -16,7 +16,10 @@ test("로그인·지점 화면만 감시하고 결제, API, NFC, 외부 페이�
   const base = new URL(url).origin;
   assert.equal(memberPage(url + "?token=private", url), "login");
   assert.equal(memberPage(base + "/storeMain/gosca/test", url), "store");
+  assert.equal(memberPage(base + "/storeLists/gosca", url), "stores");
+  assert.equal(memberPage(base + "/storeMain/gosca/test/gauth", url), "store");
   for (const path of [
+    "/storeMain/gosca/test/payment",
     "/api/test",
     "/nfc/test",
     "/order",

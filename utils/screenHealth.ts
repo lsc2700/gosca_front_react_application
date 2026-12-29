@@ -9,8 +9,8 @@ export function memberPage(address: string, start: string): Page | null {
     if (u.protocol !== "https:" || u.origin !== new URL(start).origin)
       return null;
     if (/^\/login\/gosca\/?$/.test(u.pathname)) return "login";
-    if (/^\/storelists\/gosca\/?$/.test(u.pathname)) return "stores";
-    if (/^\/storeMain\/gosca\/[^/]+\/?$/.test(u.pathname)) return "store";
+    if (/^\/storelists\/gosca\/?$/i.test(u.pathname)) return "stores";
+    if (/^\/storeMain\/gosca\/[^/]+(?:\/gauth)?\/?$/.test(u.pathname)) return "store";
   } catch {
     /* URL 미확정 */
   }
