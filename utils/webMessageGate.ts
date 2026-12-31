@@ -6,6 +6,7 @@ import { isOwnWebUrl } from "./reloadBase";
  */
 const OWN_WEB_ONLY_TYPES = new Set([
   "GOSCA_NFC",
+  "GOSCA_BLE_DOOR_SCAN",
   "GOSCA_WEB_READY",
   "GOSCA_PUSH_OPEN_ACK",
   "GOSCA_LIVE_SYNC",

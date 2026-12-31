@@ -14,6 +14,7 @@ const OWN = "https://apis.gosca.co.kr/storeMain/G/1";
 const KEY = "k1";
 const TYPES = [
   "GOSCA_NFC",
+  "GOSCA_BLE_DOOR_SCAN",
   "GOSCA_WEB_READY",
   "GOSCA_PUSH_OPEN_ACK",
   "GOSCA_LIVE_SYNC",

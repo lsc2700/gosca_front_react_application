@@ -39,6 +39,7 @@
     "expo-system-ui": "~6.0.8",
     "expo-tracking-transparency": "~6.0.8",
     "expo-web-browser": "~15.0.9",
+    "gosca-ble-door": "file:modules/gosca-ble-door",
     "gosca-cookie-flush": "file:modules/gosca-cookie-flush",
     "gosca-live-activity": "file:modules/gosca-live-activity",
     "gosca-nfc-ios": "file:modules/gosca-nfc-ios",

@@ -1,0 +1,10 @@
+{
+  "name": "gosca-ble-door",
+  "version": "1.0.0",
+  "description": "Scan nearby ESP door relay advertisements. No GATT connect.",
+  "main": "index.ts",
+  "license": "UNLICENSED",
+  "peerDependencies": {
+    "expo": "*"
+  }
+}

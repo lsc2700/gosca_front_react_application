@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.gosca.bledoor'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.goscabledoor"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}

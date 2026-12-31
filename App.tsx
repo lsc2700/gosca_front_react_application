@@ -120,6 +120,8 @@ import {
   firstWebMessage,
   noteKeyedWebMessage,
 } from "./utils/webMessageGate";
+import { handleBleDoorScanWebMessage } from "./utils/goscaBleDoor";
+import { isBleDoorScanNativeAvailable } from "./modules/gosca-ble-door";
 import {
   ensureNfcEnabled,
   injectNfcToWeb,
@@ -229,6 +231,8 @@ const MEMBER_WEB_HOSTS_FOR_KEY = memberWebHosts(url);
 const nativeAppMeta = {
   /** 이 앱은 회원 웹 전용 메시지에 열쇠(__GOSCA_APP_MSG_KEY__)를 요구한다 → 웹은 열쇠를 기다렸다 실어 보낸다 */
   msgKey: true,
+  /** 네이티브가 ESP 문 광고 스캔을 넣을 때만 true. 웹은 그때만 거리 확인을 한다. */
+  bleDoorScan: isBleDoorScanNativeAvailable(),
   version: String(Constants.expoConfig?.version ?? "4.1.10"),
   platform: Platform.OS,
   nativeAd: true,
@@ -1408,6 +1412,13 @@ export default function App() {
               );
               if (nfcTagResult) {
                 onNfcTagResult(nfcTagResult);
+                return;
+              }
+              if (parsed.type === "GOSCA_BLE_DOOR_SCAN") {
+                void handleBleDoorScanWebMessage(
+                  webviewRef.current,
+                  parsed as Record<string, unknown>,
+                );
                 return;
               }
               if (

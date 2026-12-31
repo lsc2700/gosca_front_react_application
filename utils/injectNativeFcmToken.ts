@@ -24,6 +24,7 @@ export function buildInjectNativeAppMetaScript(meta: {
   bundleId: string;
   nativeAd?: boolean;
   msgKey?: boolean;
+  bleDoorScan?: boolean;
 }): string {
   const enc = JSON.stringify(meta);
   return `(function(){try{window.__GOSCA_NATIVE_APP__=${enc};}catch(e){}})();true;`;
@@ -37,6 +38,7 @@ export function injectNativeAppMetaIntoWebView(
     bundleId: string;
     nativeAd?: boolean;
     msgKey?: boolean;
+    bleDoorScan?: boolean;
   },
 ): void {
   if (!wv) {
