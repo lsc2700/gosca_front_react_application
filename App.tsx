@@ -84,7 +84,7 @@ import { fetchLocationForNearMe } from "./utils/fetchLocationForNearMe";
 import {
   guardedIosStore,
   openStoreFromWeb,
-  promptStoreUpdateOnLaunch,
+  availableStoreUpdate,
 } from "./utils/promptStoreUpdate";
 import {
   decideWebViewRecovery,
@@ -759,6 +759,7 @@ export default function App() {
   const { connectionLost, warning, maintenance, enabled: healthEnabled } = useScreenHealth(
     url, nativeAppMeta.version, webViewSession.key, webViewSession.uri, webviewRef,
   );
+  const updateVersion = useRef<string | undefined>(undefined);
   const reviewBlocked = useRef(true);
   reviewBlocked.current = !!(warning || connectionLost || bootSplash);
   const [pendingLogin, setPendingLogin] = useState<number | null>(null);
@@ -1003,6 +1004,7 @@ export default function App() {
     let openedUnsub: (() => void) | undefined;
     let notifeeUnsub: (() => void) | undefined;
     let expoResponseSub: { remove: () => void } | undefined;
+    let disposed = false;
     let appStateSub: { remove: () => void } | undefined;
 
     // 백그라운드(notifee onBackgroundEvent)에서 저장해 둔 누름
@@ -1043,7 +1045,14 @@ export default function App() {
       } catch {
         /* noop */
       }
-      void promptStoreUpdateOnLaunch();
+      const version = await availableStoreUpdate();
+      if (!disposed && version) {
+        updateVersion.current = version;
+        if (isOwnPage(currentUriRef.current)) {
+          const meta = { ...nativeAppMeta, updateVersion: version };
+          injectNativeAppMetaIntoWebView(webviewRef.current, meta);
+        }
+      }
     })();
 
     tokenRefreshUnsub = messaging().onTokenRefresh((next) => {
@@ -1109,6 +1118,7 @@ export default function App() {
       notifeeUnsub?.();
       expoResponseSub?.remove();
       appStateSub?.remove();
+      disposed = true;
       pushListenerUnsub();
     };
   }, [openFromPush, setDevicePushToken, injectFcmToOwnWeb]);
@@ -1390,7 +1400,7 @@ export default function App() {
           javaScriptCanOpenWindowsAutomatically={true}
           injectedJavaScriptBeforeContentLoaded={`
             (function() {
-              try { window.__GOSCA_NATIVE_APP__ = ${JSON.stringify(nativeAppMeta)}; } catch (e) {}
+              try { window.__GOSCA_NATIVE_APP__ = ${JSON.stringify({...nativeAppMeta,updateVersion:updateVersion.current})}; } catch (e) {}
               ${appMsgKeyScript(MEMBER_WEB_HOSTS_FOR_KEY, APP_MSG_KEY)}
               ${healthEnabled ? watchBundle : ""}
               var _open = window.open;
@@ -1825,7 +1835,8 @@ export default function App() {
             const loadedOwnWeb = isOwnPage(loadedUrl);
             if (loadedOwnWeb) {
               injectAppMsgKey(loadedUrl);
-              injectNativeAppMetaIntoWebView(webviewRef.current, nativeAppMeta);
+              const meta = { ...nativeAppMeta, updateVersion: updateVersion.current };
+              injectNativeAppMetaIntoWebView(webviewRef.current, meta);
               injectNativeFcmIntoWebView(
                 webviewRef.current,
                 devicePushTokenRef.current,

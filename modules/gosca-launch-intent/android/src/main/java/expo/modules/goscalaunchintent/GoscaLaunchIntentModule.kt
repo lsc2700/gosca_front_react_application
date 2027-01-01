@@ -1,6 +1,9 @@
 package expo.modules.goscalaunchintent
 
 import android.content.Intent
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.install.model.UpdateAvailability
+import expo.modules.kotlin.Promise
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.os.Build
@@ -16,6 +19,21 @@ import expo.modules.kotlin.modules.ModuleDefinition
 class GoscaLaunchIntentModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("GoscaLaunchIntent")
+
+    // Play의 현재 사용자·기기 배포 대상만 사용한다. 업데이트 화면은 실행하지 않는다.
+    AsyncFunction("availablePlayBuild") { promise: Promise ->
+      val context = appContext.reactContext
+      if (context == null || context.packageName != "com.user.gosca") {
+        promise.resolve(null)
+      } else {
+        AppUpdateManagerFactory.create(context).appUpdateInfo.addOnCompleteListener { task ->
+          val info = if (task.isSuccessful) task.result else null
+          val version = if (info != null && info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE)
+            info.availableVersionCode() else null
+          promise.resolve(version)
+        }
+      }
+    }
 
     // 지난 실행의 종료 분류만 반환한다. 설명, 메모리 덤프, 스택, 패키지명은 내보내지 않는다.
     AsyncFunction("previousExit") {

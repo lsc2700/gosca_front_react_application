@@ -1,3 +1,4 @@
+import { requireOptionalNativeModule } from "expo";
 import { createIosStoreOpener, goscaListing } from "./iosStore";
 import Constants from "expo-constants";
 import { Alert, Linking, Platform } from "react-native";
@@ -119,23 +120,12 @@ export async function openStoreFromWeb(payload: {
   }
 }
 
-async function fetchAndroidStoreVersion(): Promise<string | null> {
-  try {
-    const res = await fetch(
-      `https://play.google.com/store/apps/details?id=${GOSCA_ANDROID_PACKAGE}&hl=ko&gl=KR&t=${Date.now()}`,
-      { headers: { "User-Agent": "Mozilla/5.0" } },
-    );
-    return parsePlayStoreVersion(await res.text());
-  } catch {
-    return null;
-  }
-}
-
 async function fetchIosStoreVersion(): Promise<string | null> {
   try {
     const res = await fetch(
       `https://itunes.apple.com/kr/lookup?id=${IOS_APP_ID}&t=${Date.now()}`,
     );
+    if (!res.ok) return null;
     const json = (await res.json()) as { results?: { version?: string }[] };
     const version = json.results?.[0]?.version;
     return typeof version === "string" && version.trim() ? version.trim() : null;
@@ -144,35 +134,18 @@ async function fetchIosStoreVersion(): Promise<string | null> {
   }
 }
 
-let promptedThisLaunch = false;
-
-/** 앱 실행 시 스토어에 더 높은 버전이 있으면 업데이트 창을 띄운다. */
-export async function promptStoreUpdateOnLaunch(): Promise<void> {
-  if (promptedThisLaunch) {
-    return;
-  }
-  if (!isGoscaStoreBinary()) {
-    return;
-  }
-  const installed = String(Constants.expoConfig?.version ?? "").trim();
-  if (!installed) {
-    return;
-  }
-  const storeVersion =
-    Platform.OS === "ios"
-      ? await fetchIosStoreVersion()
-      : await fetchAndroidStoreVersion();
-  if (!storeVersion || !isVersionNewer(storeVersion, installed)) {
-    return;
-  }
-  promptedThisLaunch = true;
-  Alert.alert(
-    "업데이트 후 이용 가능합니다",
-    "앱을 업데이트하면 이어서 이용할 수 있습니다.",
-    [
-      { text: "나중에", style: "cancel" },
-      { text: "업데이트", onPress: () => openNativeStore() },
-    ],
-    { cancelable: true },
-  );
+// 선택 안내만 제공한다. 공개 목록이나 버전 차이만으로 사용을 막지 않는다.
+export async function availableStoreUpdate(): Promise<string | undefined> {
+  if (!isGoscaStoreBinary()) return;
+  try {
+    if (Platform.OS === "android") {
+      const code = await requireOptionalNativeModule<{availablePlayBuild?: () => Promise<number | null>}>(
+        "GoscaLaunchIntent"
+      )?.availablePlayBuild?.();
+      return code && Number.isSafeInteger(code) && code > 0 ? String(code) : undefined;
+    }
+    const installed = Constants.expoConfig?.version;
+    const latest = await fetchIosStoreVersion();
+    if (installed && latest && /^\d+\.\d+\.\d+$/.test(latest) && isVersionNewer(latest, installed)) return latest;
+  } catch { /* 조회 실패 시 아무 안내도 띄우지 않는다. */ }
 }
