@@ -1659,6 +1659,8 @@ export default function App() {
                   nativeReportedRef.current = false;
                   placeNativeAd(null);
                   reportAd("native", false, p.slot);
+                  // 이번 칸은 비우고, 다음 칸에서 쓸 광고를 다시 받아 본다.
+                  nativeAdRef.current?.retry();
                   return;
                 }
                 placeNativeAd({
