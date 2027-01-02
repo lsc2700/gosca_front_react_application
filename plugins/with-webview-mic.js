@@ -141,6 +141,7 @@ if (goscaMicHash != "${expected}") {
 });
 }
 
+const iosHash = "8b43e38658266cdf8137d3d9ff13e7b999480b9ea198df0f9ba56838aff91be0";
 const iosMarker = "GOSCA_MEMBER_AUDIO_ONLY";
 const iosGuard = [
   "  // GOSCA_MEMBER_AUDIO_ONLY",
@@ -162,16 +163,16 @@ function patchIos(source) {
     if (source.split(hook).length !== 2) throw new Error("Review WebKit permission delegate");
     source = source.replace(hook, hook + "\n" + iosGuard);
   }
-  if (require("node:crypto").createHash("sha256").update(source).digest("hex") !== "8b43e38658266cdf8137d3d9ff13e7b999480b9ea198df0f9ba56838aff91be0") {
+  if (require("node:crypto").createHash("sha256").update(source).digest("hex") !== iosHash) {
     throw new Error("Review WebKit microphone guard");
   }
   return source;
 }
 
 function memberMic(config) {
-  const {withAndroidManifest, withDangerousMod} = require("expo/config-plugins");
+  const {withAndroidManifest, withDangerousMod, withPodfile} = require("expo/config-plugins");
   config.ios.infoPlist.NSMicrophoneUsageDescription = "채팅에서 마이크 버튼을 누르면 말한 내용을 글로 입력하기 위해 마이크를 사용합니다.";
-  config.android.permissions = [...new Set([...(config.android.permissions || []), "RECORD_AUDIO"])];
+  config.android.permissions = [...new Set([...(config.android.permissions || []), "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS"])];
   config = withAndroidManifest(config, mod => {
     const manifest = mod.modResults.manifest;
     const key = "android.hardware.microphone";
@@ -180,6 +181,17 @@ function memberMic(config) {
     let feature = features.find(f => f.$["android:name"] === key);
     if (!feature) features.push(feature = {$: {"android:name": key}});
     feature.$["android:required"] = "false";
+    return mod;
+  });
+  config = withPodfile(config, mod => {
+    const lines = [
+      "# GOSCA_MEMBER_AUDIO_ONLY",
+      "require 'digest'",
+      "gosca_webview = File.expand_path('../node_modules/react-native-webview/apple/RNCWebViewImpl.m', __dir__)",
+      "abort 'Review WebKit microphone guard' unless Digest::SHA256.file(gosca_webview).hexdigest == '" + iosHash + "'",
+    ];
+    const body = mod.modResults.contents.replace(/# GOSCA_MEMBER_AUDIO_ONLY\n(?:[^\n]*\n){3}/g, "");
+    mod.modResults.contents = lines.join("\n") + "\n" + body;
     return mod;
   });
   return withDangerousMod(androidGuard(config), ["ios", async mod => {
