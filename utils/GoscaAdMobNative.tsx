@@ -34,20 +34,16 @@ const parked = {
   height: 50,
 };
 
-const TALL_CARD_MIN_HEIGHT = 68;
-
 /** 구글 기준: 광고 표시는 가로세로 15px 이상이고 늘 보여야 한다. */
 function AdLabel() {
   return (
     <Text
       allowFontScaling={false}
       style={{
-        minWidth: 24,
-        height: 18,
-        lineHeight: 18,
-        fontSize: 12,
-        fontWeight: "700",
-        color: "#475569",
+        fontSize: 15,
+        lineHeight: 20,
+        fontWeight: "600",
+        color: "#334155",
       }}
     >
       광고
@@ -57,7 +53,8 @@ function AdLabel() {
 
 /**
  * 목록 칸 위에 네이티브 고급형을 겹친다.
- * 가로는 웹이 준 칸을 꽉 채우고, 세로는 웹이 준 50~60px 안에 아이콘·광고 표시·제목 두 줄·버튼을 넣는다.
+ * 가로는 웹이 준 칸을 꽉 채우고, 세로는 웹이 준 72px 안팎에 광고 표시·아이콘·제목 두 줄·행동 글자를 한 줄로 놓는다.
+ * 테두리 상자 대신 위아래 선만 두어 지점 카드나 메뉴 단추로 보이지 않게 한다.
  * 영상 미디어는 넣지 않는다. 50px 칸 밖으로 뚫고 나와 버튼을 가리기 때문이다.
  * 광고가 켜졌다 꺼질 때 뷰를 없애지 않는다. 없애면 웹뷰 레이아웃이 같이 멈추기 때문이다.
  * 앱을 열 때 뜨는 앱 오프닝 광고는 쓰지 않는다.
@@ -124,10 +121,6 @@ export const GoscaAdMobNative = forwardRef<
   // 새 광고로 바뀌어 화면에서 빠진 뒤에 앞 광고를 정리한다.
   useEffect(() => () => ad?.destroy(), [ad]);
 
-  // 웹이 72px 안팎을 주면 표시를 아이콘 아래에 두고 글자를 키운다. 예전 웹의 낮은 칸에서는 한 줄 위에 둔다.
-  const tall = box.height >= TALL_CARD_MIN_HEIGHT;
-  const iconSize = tall ? 34 : 36;
-
   return (
     <View
       ref={hostRef}
@@ -143,62 +136,48 @@ export const GoscaAdMobNative = forwardRef<
             flexDirection: "row",
             alignItems: "center",
             backgroundColor: "#fff",
-            borderRadius: 14,
-            borderWidth: 1,
-            borderColor: "#DDE4EE",
-            paddingLeft: 12,
-            paddingRight: 8,
+            borderTopWidth: 1,
+            borderBottomWidth: 1,
+            borderColor: "#D5DEE9",
+            paddingLeft: 6,
+            // 오른쪽 위 24px 은 구글이 광고 선택 표시를 겹치는 자리라 비워 둔다.
+            paddingRight: 24,
             overflow: "hidden",
           }}
         >
+          <AdLabel />
           {/* 아이콘이 없는 광고로 바뀌어도 칸을 없애지 않는다. 없애면 광고 뷰가 앞 광고의 아이콘 칸을 계속 들고 있다. */}
-          <View
-            style={{
-              alignItems: "center",
-              marginRight: ad.icon || tall ? 10 : 0,
-            }}
-          >
+          <View style={{ marginLeft: 10, marginRight: ad.icon ? 10 : 0 }}>
             <NativeAsset assetType={NativeAssetType.ICON}>
               <Image
                 source={ad.icon ? { uri: ad.icon.url } : undefined}
                 resizeMode="contain"
-                style={{
-                  width: ad.icon ? iconSize : 0,
-                  height: ad.icon || !tall ? iconSize : 0,
-                                  borderRadius: 6,
-                }}
+                style={{ width: ad.icon ? 32 : 0, height: 32, borderRadius: 8 }}
               />
             </NativeAsset>
-            {tall ? <AdLabel /> : null}
           </View>
-          <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
-            {tall ? null : <AdLabel />}
+          <View style={{ flex: 1, minWidth: 0, marginRight: 10 }}>
             <NativeAsset assetType={NativeAssetType.HEADLINE}>
               <Text
                 allowFontScaling={false}
                 numberOfLines={2}
-                style={{ fontSize: tall ? 14 : 12, lineHeight: tall ? 20 : 15, fontWeight: "600", color: "#26364D" }}
+                style={{ fontSize: 14, lineHeight: 20, fontWeight: "500", color: "#26364D" }}
               >
                 {ad.headline}
               </Text>
             </NativeAsset>
           </View>
-          {/* 오른쪽 위에는 구글이 광고 선택 표시를 겹친다. 버튼을 아래로 내려 겹치지 않게 한다. */}
           <NativeAsset assetType={NativeAssetType.CALL_TO_ACTION}>
             <Text
               allowFontScaling={false}
               numberOfLines={2}
               style={{
-                alignSelf: "flex-end",
-                marginBottom: 4,
-                maxWidth: 96,
-                paddingHorizontal: 6,
-                paddingVertical: 2,
+                maxWidth: 88,
                 textAlign: "center",
-                fontSize: tall ? 13 : 11,
-                lineHeight: tall ? 18 : 13,
+                fontSize: 13,
+                lineHeight: 20,
                 fontWeight: "500",
-                color: "#475D7C",
+                color: "#465B76",
               }}
             >
               {ad.callToAction}
