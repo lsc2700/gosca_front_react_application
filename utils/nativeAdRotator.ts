@@ -162,11 +162,14 @@ export function createNativeAdRotator<
         if (current && currentShown) request();
         return;
       }
-      if (frame == null && current && expired(current)) dropCurrent();
+      const dropped = frame == null && current != null && expired(current);
+      if (dropped) dropCurrent();
       frame = next;
       if (current) currentShown = true;
       onFrame(next);
       fillEmptySlot();
+      // 버린 광고의 「받음」 상태가 남으면 빈 칸을 성공으로 알리게 된다.
+      if (dropped) onStatus(loading ? "loading" : "fail");
     },
     dispose() {
       disposed = true;

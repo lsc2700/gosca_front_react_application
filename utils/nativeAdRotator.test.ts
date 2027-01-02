@@ -5,7 +5,7 @@ import {
   NATIVE_AD_LOAD_TIMEOUT_MS,
   NATIVE_AD_MAX_AGE_MS,
   NATIVE_AD_MIN_INTERVAL_MS,
-} from "./nativeAdRotator.ts";
+} from "./nativeAdRotator";
 
 type Ad = { id: number; destroyed: boolean; destroy: () => void };
 
@@ -139,6 +139,20 @@ test("만료된 광고는 보여 주지 않고 새로 받은 뒤 보여 준다",
   assert.equal((t.log.ad as Ad | null)?.id, 2);
   assert.equal(t.log.frame, "목록");
   assert.equal(t.log.status.at(-1), "ok");
+});
+
+test("새로 받는 중에 만료된 광고를 버리면 받음이 아니라 기다림으로 알린다", async () => {
+  const t = await started();
+  t.rotator.place("목록");
+  t.pass(NATIVE_AD_MAX_AGE_MS);
+  t.rotator.place(null);
+  assert.equal(t.waiting.length, 2);
+  t.rotator.place("내 정보");
+  assert.equal(t.log.ad, null);
+  assert.equal(t.log.status.at(-1), "loading");
+  t.waiting[1].fail();
+  await t.settle();
+  assert.equal(t.log.status.at(-1), "fail");
 });
 
 test("보이는 중에 1시간이 지나도 갑자기 사라지지 않는다", async () => {

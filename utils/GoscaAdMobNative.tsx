@@ -69,6 +69,7 @@ export const GoscaAdMobNative = forwardRef<
   const hostRef = useRef<View>(null);
   const [ad, setAd] = useState<NativeAd | null>(null);
   const [box, setBox] = useState(parked);
+  const slotRef = useRef<string | null>(null);
   const rotatorRef = useRef<ReturnType<
     typeof createNativeAdRotator<NativeAd, NativeFeedFrame>
   > | null>(null);
@@ -78,6 +79,11 @@ export const GoscaAdMobNative = forwardRef<
     () => ({
       place: (frame) => {
         const usable = frame && frame.width >= 32 && frame.height >= 32;
+        // 앞 칸의 숨김보다 새 칸이 먼저 오면, 앞 칸을 닫은 것으로 쳐야 광고를 바꾸고 만료도 본다.
+        if (usable && slotRef.current && slotRef.current !== frame.slot) {
+          rotatorRef.current?.place(null);
+        }
+        slotRef.current = usable ? frame.slot : null;
         rotatorRef.current?.place(usable ? frame : null);
       },
     }),
