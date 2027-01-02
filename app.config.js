@@ -79,6 +79,7 @@ if (config.expo && config.expo.ios) {
 if (config.expo && liveActivityOn) config.expo = withLiveActivity(config.expo);
 if (config.expo) config.expo = withLaunchRestoreFlag(config.expo);
 if (variant === "gosca") {
+  config.expo.plugins = [...(config.expo.plugins || []), "./plugins/with-webview-mic"];
   const plist = config.expo.ios.infoPlist;
   const existing = plist.LSApplicationQueriesSchemes || [];
   plist.LSApplicationQueriesSchemes = [...new Set(["itms-apps", ...existing])];
