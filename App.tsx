@@ -884,15 +884,16 @@ export default function App() {
     (status: AdLoadStatus) => {
       nativeStatusRef.current = status;
       const slot = nativeAskedSlotRef.current;
-      if (!slot || status === "loading" || nativeReportedRef.current) return;
+      if (status === "loading") {
+        // 다시 받기 시작했으니 이번 결과를 새로 알린다.
+        nativeReportedRef.current = false;
+        return;
+      }
+      if (!slot || nativeReportedRef.current) return;
       nativeReportedRef.current = true;
       reportAd("native", status === "ok", slot);
-      if (status === "fail") {
-        nativeAskedSlotRef.current = null;
-        placeNativeAd(null);
-      }
     },
-    [placeNativeAd, reportAd],
+    [reportAd],
   );
 
   const clearRecoveryTimer = useCallback(() => {
@@ -1653,16 +1654,11 @@ export default function App() {
                   placeNativeAd(null);
                   return;
                 }
-                nativeAskedSlotRef.current = p.slot;
-                if (nativeStatusRef.current === "fail") {
-                  nativeAskedSlotRef.current = null;
+                if (nativeAskedSlotRef.current !== p.slot) {
+                  nativeAskedSlotRef.current = p.slot;
                   nativeReportedRef.current = false;
-                  placeNativeAd(null);
-                  reportAd("native", false, p.slot);
-                  // 이번 칸은 비우고, 다음 칸에서 쓸 광고를 다시 받아 본다.
-                  nativeAdRef.current?.retry();
-                  return;
                 }
+                // 광고가 없으면 칸을 잡아 둔 채 다시 받는다. 이때 상태가 loading 으로 바뀐다.
                 placeNativeAd({
                   slot: p.slot,
                   x: Number(p.x) || 0,
@@ -1671,11 +1667,11 @@ export default function App() {
                   height: Number(p.height) || 0,
                 });
                 if (
-                  nativeStatusRef.current === "ok" &&
+                  nativeStatusRef.current !== "loading" &&
                   !nativeReportedRef.current
                 ) {
                   nativeReportedRef.current = true;
-                  reportAd("native", true, p.slot);
+                  reportAd("native", nativeStatusRef.current === "ok", p.slot);
                 }
                 return;
               }

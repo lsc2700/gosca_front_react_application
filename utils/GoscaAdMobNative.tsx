@@ -20,8 +20,6 @@ export type NativeFeedFrame = {
 export type NativeAdController = {
   /** 웹뷰를 다시 그리지 않고 광고 칸만 옮기거나 화면 밖으로 치운다. */
   place: (frame: NativeFeedFrame | null) => void;
-  /** 광고를 못 받은 상태에서 칸이 다시 필요할 때 부른다. 너무 잦은 요청은 안에서 거른다. */
-  retry: () => void;
 };
 
 /**
@@ -35,6 +33,27 @@ const parked = {
   width: 360,
   height: 50,
 };
+
+const TALL_CARD_MIN_HEIGHT = 68;
+
+/** 구글 기준: 광고 표시는 가로세로 15px 이상이고 늘 보여야 한다. */
+function AdLabel() {
+  return (
+    <Text
+      allowFontScaling={false}
+      style={{
+        minWidth: 24,
+        height: 18,
+        lineHeight: 18,
+        fontSize: 12,
+        fontWeight: "700",
+        color: "#475569",
+      }}
+    >
+      광고
+    </Text>
+  );
+}
 
 /**
  * 목록 칸 위에 네이티브 고급형을 겹친다.
@@ -61,7 +80,6 @@ export const GoscaAdMobNative = forwardRef<
         const usable = frame && frame.width >= 32 && frame.height >= 32;
         rotatorRef.current?.place(usable ? frame : null);
       },
-      retry: () => rotatorRef.current?.retry(),
     }),
     [],
   );
@@ -100,6 +118,10 @@ export const GoscaAdMobNative = forwardRef<
   // 새 광고로 바뀌어 화면에서 빠진 뒤에 앞 광고를 정리한다.
   useEffect(() => () => ad?.destroy(), [ad]);
 
+  // 웹이 72px 안팎을 주면 표시를 아이콘 아래에 두고 글자를 키운다. 예전 웹의 낮은 칸에서는 한 줄 위에 둔다.
+  const tall = box.height >= TALL_CARD_MIN_HEIGHT;
+  const iconSize = tall ? 34 : 36;
+
   return (
     <View
       ref={hostRef}
@@ -115,51 +137,41 @@ export const GoscaAdMobNative = forwardRef<
             flexDirection: "row",
             alignItems: "center",
             backgroundColor: "#fff",
-            borderRadius: 8,
+            borderRadius: 14,
             borderWidth: 1,
-            borderColor: "#e5e7eb",
-            paddingHorizontal: 8,
+            borderColor: "#DDE4EE",
+            paddingLeft: 12,
+            paddingRight: 8,
             overflow: "hidden",
           }}
         >
           {/* 아이콘이 없는 광고로 바뀌어도 칸을 없애지 않는다. 없애면 광고 뷰가 앞 광고의 아이콘 칸을 계속 들고 있다. */}
-          <NativeAsset assetType={NativeAssetType.ICON}>
-            <Image
-              source={ad.icon ? { uri: ad.icon.url } : undefined}
-              resizeMode="contain"
-              style={{
-                width: ad.icon ? 36 : 0,
-                height: 36,
-                marginRight: ad.icon ? 8 : 0,
-                borderRadius: 6,
-              }}
-            />
-          </NativeAsset>
+          <View
+            style={{
+              alignItems: "center",
+              marginRight: ad.icon || tall ? 10 : 0,
+            }}
+          >
+            <NativeAsset assetType={NativeAssetType.ICON}>
+              <Image
+                source={ad.icon ? { uri: ad.icon.url } : undefined}
+                resizeMode="contain"
+                style={{
+                  width: ad.icon ? iconSize : 0,
+                  height: ad.icon || !tall ? iconSize : 0,
+                                  borderRadius: 6,
+                }}
+              />
+            </NativeAsset>
+            {tall ? <AdLabel /> : null}
+          </View>
           <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
-            <Text
-              allowFontScaling={false}
-              style={{
-                alignSelf: "flex-start",
-                minWidth: 24,
-                height: 15,
-                lineHeight: 15,
-                paddingHorizontal: 4,
-                borderRadius: 3,
-                overflow: "hidden",
-                textAlign: "center",
-                fontSize: 10,
-                fontWeight: "800",
-                color: "#374151",
-                backgroundColor: "#e5e7eb",
-              }}
-            >
-              광고
-            </Text>
+            {tall ? null : <AdLabel />}
             <NativeAsset assetType={NativeAssetType.HEADLINE}>
               <Text
                 allowFontScaling={false}
                 numberOfLines={2}
-                style={{ fontSize: 12, lineHeight: 15, fontWeight: "800", color: "#111" }}
+                style={{ fontSize: tall ? 14 : 12, lineHeight: tall ? 20 : 15, fontWeight: "600", color: "#26364D" }}
               >
                 {ad.headline}
               </Text>
@@ -176,14 +188,11 @@ export const GoscaAdMobNative = forwardRef<
                 maxWidth: 96,
                 paddingHorizontal: 6,
                 paddingVertical: 2,
-                borderRadius: 6,
-                overflow: "hidden",
                 textAlign: "center",
-                fontSize: 11,
-                lineHeight: 13,
-                fontWeight: "800",
-                color: "#1d4ed8",
-                backgroundColor: "#eff6ff",
+                fontSize: tall ? 13 : 11,
+                lineHeight: tall ? 18 : 13,
+                fontWeight: "500",
+                color: "#475D7C",
               }}
             >
               {ad.callToAction}
